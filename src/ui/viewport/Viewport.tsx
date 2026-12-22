@@ -14,7 +14,16 @@ export function Viewport() {
     let statsTimer: number | null = null;
     try {
       engine = new StudioEngine(canvas, {
-        onSelect: (id) => useEditorStore.getState().selectEntity(id),
+        onSelect: (id, additive) => {
+          const st = useEditorStore.getState();
+          st.selectEntity(id, additive);
+          engine?.setSelectedEntities(useEditorStore.getState().selectedEntityIds);
+        },
+        onSubPartSelect: (entityId, partLabel) => {
+          const st = useEditorStore.getState();
+          st.setSelectedEntities([entityId]);
+          st.setSelectedSubPartLabel(partLabel);
+        },
         onTransformCommit: (id, before, after) =>
           sceneController.commitTransform(id, before, after),
         onMeasureUpdate: (res, hasStart) => {

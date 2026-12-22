@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MeasureResult } from '../domain/geometry/MeasureMath';
+import type { MeasurementUnit } from '../domain/geometry/SnapMath';
 import type { TemplateCategory } from '../domain/scene/types';
 
 export type ContextStatus = 'active' | 'lost' | 'unsupported';
@@ -15,6 +16,13 @@ export interface RenderStats {
 
 interface EditorState {
   selectedEntityId: string | null;
+  selectedEntityIds: string[];
+  multiSelectMode: boolean;
+  partMaterialMode: boolean;
+  selectedSubPartLabel: string | null;
+  unit: MeasurementUnit;
+  magnetEnabled: boolean;
+  settingsOpen: boolean;
   transformMode: TransformMode;
   activeCategory: TemplateCategory;
   gridVisible: boolean;
@@ -30,7 +38,14 @@ interface EditorState {
   hasClipboard: boolean;
   contextStatus: ContextStatus;
   errorMessage: string | null;
-  selectEntity: (id: string | null) => void;
+  selectEntity: (id: string | null, additive?: boolean) => void;
+  setSelectedEntities: (ids: string[]) => void;
+  setMultiSelectMode: (enabled: boolean) => void;
+  setPartMaterialMode: (enabled: boolean) => void;
+  setSelectedSubPartLabel: (label: string | null) => void;
+  setUnit: (unit: MeasurementUnit) => void;
+  setMagnetEnabled: (enabled: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
   setTransformMode: (mode: TransformMode) => void;
   setActiveCategory: (cat: TemplateCategory) => void;
   setGridVisible: (visible: boolean) => void;
@@ -47,6 +62,13 @@ interface EditorState {
 
 export const useEditorStore = create<EditorState>((set) => ({
   selectedEntityId: null,
+  selectedEntityIds: [],
+  multiSelectMode: false,
+  partMaterialMode: false,
+  selectedSubPartLabel: null,
+  unit: 'cm',
+  magnetEnabled: true,
+  settingsOpen: false,
   transformMode: 'translate',
   activeCategory: 'geo',
   gridVisible: true,
@@ -62,7 +84,44 @@ export const useEditorStore = create<EditorState>((set) => ({
   hasClipboard: false,
   contextStatus: 'active',
   errorMessage: null,
-  selectEntity: (id) => set({ selectedEntityId: id }),
+  selectEntity: (id, additive = false) =>
+    set((state) => {
+      if (!id) {
+        return additive
+          ? state
+          : { selectedEntityId: null, selectedEntityIds: [], selectedSubPartLabel: null };
+      }
+      if (additive || state.multiSelectMode) {
+        const exists = state.selectedEntityIds.includes(id);
+        const nextIds = exists
+          ? state.selectedEntityIds.filter((x) => x !== id)
+          : [...state.selectedEntityIds, id];
+        const primary = nextIds.length > 0 ? nextIds[nextIds.length - 1] : null;
+        return {
+          selectedEntityId: primary,
+          selectedEntityIds: nextIds,
+          selectedSubPartLabel: null,
+        };
+      }
+      return {
+        selectedEntityId: id,
+        selectedEntityIds: [id],
+        selectedSubPartLabel: null,
+      };
+    }),
+  setSelectedEntities: (ids) =>
+    set({
+      selectedEntityIds: ids,
+      selectedEntityId: ids.length > 0 ? ids[ids.length - 1] : null,
+      selectedSubPartLabel: null,
+    }),
+  setMultiSelectMode: (multiSelectMode) => set({ multiSelectMode }),
+  setPartMaterialMode: (partMaterialMode) =>
+    set({ partMaterialMode, ...(partMaterialMode ? {} : { selectedSubPartLabel: null }) }),
+  setSelectedSubPartLabel: (selectedSubPartLabel) => set({ selectedSubPartLabel }),
+  setUnit: (unit) => set({ unit }),
+  setMagnetEnabled: (magnetEnabled) => set({ magnetEnabled }),
+  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   setTransformMode: (transformMode) => set({ transformMode }),
   setActiveCategory: (activeCategory) => set({ activeCategory }),
   setGridVisible: (gridVisible) => set({ gridVisible }),

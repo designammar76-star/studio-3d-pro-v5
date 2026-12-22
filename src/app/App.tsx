@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Viewport } from '../ui/viewport/Viewport';
 import { sceneController } from '../application/services/SceneController';
-import { formatMetric } from '../domain/geometry/MeasureMath';
-import { EXPORT_FOLDER_NAME } from '../infrastructure/capacitor/FileBridge';
+import { formatDimensions, formatMetric } from '../domain/geometry/MeasureMath';
+import { metersToUnit } from '../domain/geometry/SnapMath';
+import {
+  EXPORT_FOLDER_NAME,
+  deleteExportedFile,
+  formatFileSize,
+  listExportedFiles,
+  shareExportedFile,
+  type SavedModelFile,
+} from '../infrastructure/capacitor/FileBridge';
 import {
   CAMERA_PRESETS,
   COLOR_GRADE_PRESETS,
@@ -22,6 +30,17 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exploreMode, setExploreMode] = useState(false);
   const [grade, setGrade] = useState<ColorGradeSettings>(COLOR_GRADE_PRESETS.natural.settings);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [savedFiles, setSavedFiles] = useState<SavedModelFile[]>([]);
+  const [loadingFiles, setLoadingFiles] = useState(false);
+
+  const openSavedModels = async () => {
+    setModelsOpen(true);
+    setLoadingFiles(true);
+    const files = await listExportedFiles();
+    setSavedFiles(files);
+    setLoadingFiles(false);
+  };
 
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const hdrInputRef = useRef<HTMLInputElement | null>(null);
@@ -29,6 +48,13 @@ export function App() {
   const s3dInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedId = useEditorStore((s) => s.selectedEntityId);
+  const selectedIds = useEditorStore((s) => s.selectedEntityIds);
+  const multiSelectMode = useEditorStore((s) => s.multiSelectMode);
+  const partMaterialMode = useEditorStore((s) => s.partMaterialMode);
+  const selectedSubPartLabel = useEditorStore((s) => s.selectedSubPartLabel);
+  const unit = useEditorStore((s) => s.unit);
+  const magnetEnabled = useEditorStore((s) => s.magnetEnabled);
+  const settingsOpen = useEditorStore((s) => s.settingsOpen);
   const transformMode = useEditorStore((s) => s.transformMode);
   const activeCategory = useEditorStore((s) => s.activeCategory);
   const gridVisible = useEditorStore((s) => s.gridVisible);
@@ -90,6 +116,14 @@ export function App() {
   const selectedDims = selectedId ? sceneController.getSelectedDimensions() : null;
   const currentUvMode = selected?.uvMode ?? 'tile';
   const currentUvRepeat = selected?.uvRepeat ?? 2;
+  const unitLabel = unit === 'cm' ? 'سم' : 'م';
+
+  const handleDimensionInput = (axis: 'x' | 'y' | 'z', raw: string) => {
+    const num = parseFloat(raw);
+    if (Number.isFinite(num) && num > 0) {
+      sceneController.setSelectedDimension(axis, num);
+    }
+  };
 
   return (
     <div className="app-shell" dir="rtl">
@@ -168,10 +202,22 @@ export function App() {
 
       <header className="topbar">
         <div>
-          <h1>Studio 3D Pro v5.4</h1>
-          <span className="subtitle">{entityOrder.length} مجسم • WebGL2</span>
+          <h1>Studio 3D Pro v5.6</h1>
+          <span className="subtitle">
+            {entityOrder.length} مجسم • {unit === 'cm' ? 'وحدة: سم' : 'وحدة: م'}
+          </span>
         </div>
         <div className="top-actions">
+          <button
+            className={`chip ${magnetEnabled ? 'ok-active' : ''}`}
+            onClick={() => {
+              sceneController.setMagnetEnabled(!magnetEnabled);
+              notify(!magnetEnabled ? 'تم تفعيل المغناطيس الذكي' : 'تم إيقاف المغناطيس');
+            }}
+            aria-label="المغناطيس الذكي"
+          >
+            مغناطيس
+          </button>
           <button
             className={`chip ${measureMode ? 'info-active' : ''}`}
             onClick={() => sceneController.setMeasureMode(!measureMode)}
@@ -181,7 +227,13 @@ export function App() {
           </button>
           <button className="icon-btn" disabled={!canUndo} onClick={() => sceneController.undo()} aria-label="تراجع">↶</button>
           <button className="icon-btn" disabled={!canRedo} onClick={() => sceneController.redo()} aria-label="إعادة">↷</button>
-          <button className={`chip ${gridSnap ? 'active' : ''}`} onClick={() => sceneController.toggleGridSnap()}>⊞ 0.5</button>
+          <button
+            className={`icon-btn ${settingsOpen ? 'active' : ''}`}
+            onClick={() => useEditorStore.getState().setSettingsOpen(!settingsOpen)}
+            aria-label="الإعدادات"
+          >
+            ⚙
+          </button>
         </div>
       </header>
 
@@ -190,21 +242,95 @@ export function App() {
         {contextStatus !== 'active' && (
           <div className="status-banner">{errorMessage ?? 'مشكلة في عرض WebGL2'}</div>
         )}
-        <div className={`selection-pill ${measureMode ? 'measure' : ''}`}>
+        <div className={`selection-pill ${measureMode || partMaterialMode ? 'measure' : ''}`}>
           {measureMode
             ? measureResult
-              ? `المسافة: ${formatMetric(measureResult.distance)} (ΔX ${measureResult.delta[0].toFixed(2)} | ΔY ${measureResult.delta[1].toFixed(2)} | ΔZ ${measureResult.delta[2].toFixed(2)})`
+              ? `المسافة: ${formatMetric(measureResult.distance, unit)} (ΔX ${formatMetric(Math.abs(measureResult.delta[0]), unit)} | ΔY ${formatMetric(Math.abs(measureResult.delta[1]), unit)} | ΔZ ${formatMetric(Math.abs(measureResult.delta[2]), unit)})`
               : measureHasStart
                 ? 'انقر على النقطة الثانية لقياس المسافة'
                 : 'وضع القياس: انقر على النقطة الأولى'
-            : selected
-              ? selectedDims
-                ? `${selected.name} • ${selectedDims.width.toFixed(2)}×${selectedDims.height.toFixed(2)}×${selectedDims.depth.toFixed(2)} م`
-                : `المحدد: ${selected.name}`
-              : entityOrder.length === 0
-                ? 'ابدأ بإضافة قالب أو استيراد ملف 3D'
-                : 'انقر على مجسم لتحديده'}
+            : partMaterialMode
+              ? selectedSubPartLabel
+                ? `قطعة محددة: ${selectedSubPartLabel}`
+                : 'انقر على قطعة داخل المجسم لتلوينها وحدها'
+              : selectedIds.length > 1
+                ? `تم تحديد ${selectedIds.length} مجسمات`
+                : selected
+                  ? selectedDims
+                    ? `${selected.name} • ${formatDimensions(selectedDims, unit)}`
+                    : `المحدد: ${selected.name}`
+                  : entityOrder.length === 0
+                    ? 'ابدأ بإضافة قالب أو استيراد ملف 3D'
+                    : 'انقر على مجسم لتحديده'}
         </div>
+
+        {settingsOpen && (
+          <div className="settings-sheet" role="dialog" aria-label="الإعدادات">
+            <div className="settings-header">
+              <strong>إعدادات الدقة والمغناطيس</strong>
+              <button className="icon-btn" onClick={() => useEditorStore.getState().setSettingsOpen(false)}>✕</button>
+            </div>
+            <div className="settings-row">
+              <span>وحدة القياس:</span>
+              <div className="settings-btns">
+                <button className={`chip ${unit === 'cm' ? 'active' : ''}`} onClick={() => sceneController.setUnit('cm')}>سنتيمتر (cm)</button>
+                <button className={`chip ${unit === 'm' ? 'active' : ''}`} onClick={() => sceneController.setUnit('m')}>متر (m)</button>
+              </div>
+            </div>
+            <div className="settings-row">
+              <span>المغناطيس الذكي:</span>
+              <button className={`chip ${magnetEnabled ? 'ok-active' : ''}`} onClick={() => sceneController.setMagnetEnabled(!magnetEnabled)}>
+                {magnetEnabled ? 'مفعّل (منع الغوص + محاذاة الحواف)' : 'متوقف'}
+              </button>
+            </div>
+            <div className="settings-row">
+              <span>مؤشر الأداء:</span>
+              <button className={`chip ${showStats ? 'active' : ''}`} onClick={() => sceneController.toggleStats()}>
+                {showStats ? 'إخفاء إحصائيات GPU' : 'إظهار إحصائيات GPU'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {modelsOpen && (
+          <div className="settings-sheet" role="dialog" aria-label="ملفاتي المحفوظة">
+            <div className="settings-header">
+              <strong>مجلد {EXPORT_FOLDER_NAME}</strong>
+              <button className="icon-btn" onClick={() => setModelsOpen(false)}>✕</button>
+            </div>
+            <div className="saved-path" dir="ltr">Documents/{EXPORT_FOLDER_NAME}/</div>
+            {loadingFiles ? (
+              <div className="saved-empty">جاري قراءة المجلد...</div>
+            ) : savedFiles.length === 0 ? (
+              <div className="saved-empty">لا توجد ملفات محفوظة بعد — صدّر GLB أو FBX أو .s3d وسيظهر هنا.</div>
+            ) : (
+              <div className="saved-list">
+                {savedFiles.map((f) => (
+                  <div key={f.name} className="saved-item">
+                    <div className="saved-meta">
+                      <span dir="ltr">{f.name}</span>
+                      <small>{formatFileSize(f.sizeBytes)}</small>
+                    </div>
+                    <div className="saved-actions">
+                      <button className="chip" onClick={() => shareExportedFile(f)}>مشاركة</button>
+                      <button
+                        className="chip danger"
+                        onClick={async () => {
+                          await deleteExportedFile(f.name);
+                          setSavedFiles((prev) => prev.filter((x) => x.name !== f.name));
+                          notify('تم حذف الملف');
+                        }}
+                      >
+                        حذف
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {showStats && (
           <div className="stats-pill" dir="ltr">
             <div>Draws: {renderStats.drawCalls}</div>
@@ -254,6 +380,16 @@ export function App() {
               التصاق حافة
             </button>
             <button
+              className="chip ok-active"
+              disabled={!selectedId}
+              onClick={() => {
+                const ok = sceneController.snapSelectedToMagneticGuides();
+                notify(ok ? 'تمت المحاذاة المغناطيسية' : 'لا توجد حافة قريبة للمحاذاة');
+              }}
+            >
+              محاذاة خط
+            </button>
+            <button
               className="chip"
               disabled={!selectedId}
               onClick={() => {
@@ -295,10 +431,22 @@ export function App() {
 
         {tab === 'edit' && (
           <div className="rail">
+            <button
+              className={`chip ${multiSelectMode ? 'info-active' : ''}`}
+              onClick={() => {
+                sceneController.setMultiSelectMode(!multiSelectMode);
+                notify(!multiSelectMode ? 'تم تفعيل التحديد المتعدد' : 'تم العودة للتحديد الفردي');
+              }}
+            >
+              تحديد متعدد {selectedIds.length > 1 ? `(${selectedIds.length})` : ''}
+            </button>
             <select
               className="obj-select"
               value={selectedId ?? ''}
-              onChange={(e) => useEditorStore.getState().selectEntity(e.target.value || null)}
+              onChange={(e) => {
+                const id = e.target.value || null;
+                sceneController.syncSelectionToEngine(id ? [id] : []);
+              }}
             >
               <option value="">— اختر مجسماً —</option>
               {entityOrder.map((id) => (
@@ -311,9 +459,28 @@ export function App() {
                 className={`chip ${transformMode === m ? 'active' : ''}`}
                 onClick={() => sceneController.setTransformMode(m)}
               >
-                {m === 'translate' ? 'تحريك' : m === 'rotate' ? 'تدوير' : 'حجم'}
+                {m === 'translate' ? 'تحريك' : m === 'rotate' ? 'تدوير' : 'حجم (حواف)'}
               </button>
             ))}
+            {selectedDims && (
+              <div className="dim-inputs" dir="ltr">
+                <label>W<input type="number" step={unit === 'cm' ? '1' : '0.1'} defaultValue={metersToUnit(selectedDims.width, unit).toFixed(unit === 'cm' ? 0 : 2)} key={`w-${selectedId}-${unit}-${Math.round(selectedDims.width * 100)}`} onBlur={(e) => handleDimensionInput('x', e.target.value)} /></label>
+                <label>H<input type="number" step={unit === 'cm' ? '1' : '0.1'} defaultValue={metersToUnit(selectedDims.height, unit).toFixed(unit === 'cm' ? 0 : 2)} key={`h-${selectedId}-${unit}-${Math.round(selectedDims.height * 100)}`} onBlur={(e) => handleDimensionInput('y', e.target.value)} /></label>
+                <label>D<input type="number" step={unit === 'cm' ? '1' : '0.1'} defaultValue={metersToUnit(selectedDims.depth, unit).toFixed(unit === 'cm' ? 0 : 2)} key={`d-${selectedId}-${unit}-${Math.round(selectedDims.depth * 100)}`} onBlur={(e) => handleDimensionInput('z', e.target.value)} /></label>
+                <span className="unit-tag">{unitLabel}</span>
+              </div>
+            )}
+            <button
+              className="chip"
+              disabled={!selectedId}
+              onClick={() => {
+                const count = sceneController.splitSelectedEntity();
+                notify(count > 1 ? `تم فصل المجسم إلى ${count} قطع مستقلة` : 'هذا المجسم مكوّن من قطعة واحدة');
+              }}
+            >
+              فصل المكونات
+            </button>
+            <button className="chip" disabled={!selectedId} onClick={() => sceneController.snapSelectedToMagneticGuides()}>محاذاة خط</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.focusSelected()}>تركيز</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.rotateSelectedY(45)}>↻ 45°</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.rotateSelectedY(90)}>↻ 90°</button>
@@ -325,12 +492,23 @@ export function App() {
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.toggleSelectedVisibility()}>
               {selected && !selected.visible ? 'إظهار' : 'إخفاء'}
             </button>
-            <button className="chip danger" disabled={!selectedId} onClick={() => selectedId && sceneController.removeEntity(selectedId)}>حذف</button>
+            <button className="chip danger" disabled={selectedIds.length === 0} onClick={() => { const n = sceneController.removeSelected(); if (n > 0) notify(`تم حذف ${n} عنصر`); }}>
+              حذف {selectedIds.length > 1 ? `(${selectedIds.length})` : ''}
+            </button>
           </div>
         )}
 
         {tab === 'materials' && (
           <div className="rail">
+            <button
+              className={`chip ${partMaterialMode ? 'info-active' : ''}`}
+              onClick={() => {
+                sceneController.setPartMaterialMode(!partMaterialMode);
+                notify(!partMaterialMode ? 'انقر على قطعة من المجسم لتلوينها وحدها' : 'تم العودة لتلوين المجسم كامل');
+              }}
+            >
+              {partMaterialMode ? 'خامة لقطعة ✓' : 'خامة لقطعة'}
+            </button>
             <input
               type="color"
               className="color-input"
@@ -381,7 +559,7 @@ export function App() {
                 disabled={!selectedId}
                 onClick={() => {
                   sceneController.applyMaterialPreset(m.id);
-                  notify(`خامة: ${m.label}`);
+                  notify(partMaterialMode && selectedSubPartLabel ? `خامة ${m.label} للقطعة` : `خامة: ${m.label}`);
                 }}
               >
                 {m.label}
@@ -440,6 +618,7 @@ export function App() {
               </button>
             ))}
             <button className={`chip ${gridVisible ? 'active' : ''}`} onClick={() => sceneController.toggleGrid()}>الشبكة</button>
+            <button className={`chip ${gridSnap ? 'active' : ''}`} onClick={() => sceneController.toggleGridSnap()}>التقاط 0.5</button>
             <button className={`chip ${exploreMode ? 'active' : ''}`} onClick={() => setExploreMode((v) => !v)}>استكشاف</button>
             <button className={`chip ${measureMode ? 'info-active' : ''}`} onClick={() => sceneController.setMeasureMode(!measureMode)}>قياس 3D</button>
             {measureMode && (
@@ -451,7 +630,7 @@ export function App() {
 
         {tab === 'files' && (
           <div className="rail">
-            <span className="folder-badge" dir="ltr">📁 Documents/{EXPORT_FOLDER_NAME}</span>
+            <button className="folder-badge" dir="ltr" onClick={openSavedModels}>📁 {EXPORT_FOLDER_NAME}</button>
             <button className="chip active" onClick={() => modelInputRef.current?.click()}>استيراد مجسم</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('glb'); notify(`تم حفظ ${p}`); }}>GLB</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('fbx'); notify(`تم حفظ ${p}`); }}>FBX</button>

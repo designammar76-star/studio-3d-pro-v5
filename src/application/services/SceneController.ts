@@ -4,6 +4,7 @@ import {
   generateLinearArray,
 } from '../../domain/city/CityMath';
 import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
+import { unitToMeters, type MeasurementUnit } from '../../domain/geometry/SnapMath';
 import { CAMERA_PRESETS, LIGHTING_PRESETS, type CameraPresetId, type LightingPresetId } from '../../domain/lighting/presets';
 import {
   cloneTransform,
@@ -53,6 +54,9 @@ export class SceneController {
       engine.setGridSnap(ed.gridSnap, ed.gridStep);
       engine.setTransformMode(ed.transformMode);
       engine.setMeasureMode(ed.measureMode);
+      engine.setMagnetEnabled(ed.magnetEnabled);
+      engine.setPartMaterialMode(ed.partMaterialMode);
+      engine.setSelectedEntities(ed.selectedEntityIds);
       const preset = LIGHTING_PRESETS.find((p) => p.id === this.lightingPreset) ?? LIGHTING_PRESETS[0];
       engine.applyLightingPreset(preset);
     }
@@ -65,16 +69,48 @@ export class SceneController {
   private addEntityInternal(entity: SceneEntity): void {
     useSceneStore.getState().addEntity(entity);
     this.engine?.addEntity(entity);
-    useEditorStore.getState().selectEntity(entity.id);
+    useEditorStore.getState().selectEntity(entity.id, false);
     this.engine?.setSelectedEntity(entity.id);
   }
 
   private removeEntityInternal(id: string): void {
     useSceneStore.getState().removeEntity(id);
     this.engine?.removeEntity(id);
-    if (useEditorStore.getState().selectedEntityId === id) {
-      useEditorStore.getState().selectEntity(null);
+    const ed = useEditorStore.getState();
+    const nextIds = ed.selectedEntityIds.filter((x) => x !== id);
+    if (nextIds.length !== ed.selectedEntityIds.length) {
+      ed.setSelectedEntities(nextIds);
+      this.engine?.setSelectedEntities(nextIds);
     }
+  }
+
+  private getTargetEntityIds(): string[] {
+    const ed = useEditorStore.getState();
+    if (ed.selectedEntityIds.length > 0) return ed.selectedEntityIds;
+    return ed.selectedEntityId ? [ed.selectedEntityId] : [];
+  }
+
+  setUnit(unit: MeasurementUnit): void {
+    useEditorStore.getState().setUnit(unit);
+  }
+
+  setMagnetEnabled(enabled: boolean): void {
+    useEditorStore.getState().setMagnetEnabled(enabled);
+    this.engine?.setMagnetEnabled(enabled);
+  }
+
+  setMultiSelectMode(enabled: boolean): void {
+    useEditorStore.getState().setMultiSelectMode(enabled);
+  }
+
+  setPartMaterialMode(enabled: boolean): void {
+    useEditorStore.getState().setPartMaterialMode(enabled);
+    this.engine?.setPartMaterialMode(enabled);
+  }
+
+  syncSelectionToEngine(ids: string[]): void {
+    useEditorStore.getState().setSelectedEntities(ids);
+    this.engine?.setSelectedEntities(ids);
   }
 
   createTemplate(templateId: TemplateId): SceneEntity {
@@ -113,6 +149,23 @@ export class SceneController {
     this.syncHistoryFlags();
   }
 
+  removeSelected(): number {
+    const ids = this.getTargetEntityIds();
+    if (ids.length === 0) return 0;
+    const snapshots = ids
+      .map((id) => useSceneStore.getState().entities[id])
+      .filter((e): e is SceneEntity => Boolean(e))
+      .map((e) => ({ ...e, transform: cloneTransform(e.transform) }));
+    if (snapshots.length === 0) return 0;
+    this.history.execute({
+      label: `حذف ${snapshots.length} عنصر`,
+      execute: () => snapshots.forEach((s) => this.removeEntityInternal(s.id)),
+      undo: () => snapshots.forEach((s) => this.addEntityInternal(s)),
+    });
+    this.syncHistoryFlags();
+    return snapshots.length;
+  }
+
   commitTransform(id: string, before: TransformData, after: TransformData): void {
     const b = cloneTransform(before);
     const a = cloneTransform(after);
@@ -128,6 +181,70 @@ export class SceneController {
       },
     });
     this.syncHistoryFlags();
+  }
+
+  setSelectedDimension(axis: 'x' | 'y' | 'z', valueInUnit: number): boolean {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return false;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return false;
+    const unit = useEditorStore.getState().unit;
+    const targetMeters = unitToMeters(valueInUnit, unit);
+    if (!Number.isFinite(targetMeters) || targetMeters <= 0.005) return false;
+
+    const before = cloneTransform(entity.transform);
+    const after = this.engine.setEntityDimension(id, axis, targetMeters);
+    if (!after) return false;
+    this.commitTransform(id, before, after);
+    return true;
+  }
+
+  snapSelectedToMagneticGuides(): boolean {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return false;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return false;
+    const before = cloneTransform(entity.transform);
+    const ok = this.engine.snapEntityToMagneticGuides(id);
+    if (!ok) return false;
+    const after = this.engine.getEntityTransform(id);
+    if (after) this.commitTransform(id, before, after);
+    return true;
+  }
+
+  splitSelectedEntity(): number {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return 0;
+    const parent = useSceneStore.getState().entities[id];
+    if (!parent) return 0;
+
+    const parts = this.engine.extractEntityParts(id);
+    if (parts.length <= 1) return 0;
+
+    const createdIds: string[] = [];
+    this.removeEntityInternal(id);
+    parts.forEach((part, idx) => {
+      const partId = `${parent.id}-part-${idx + 1}-${seq++}`;
+      const entity: SceneEntity = {
+        id: partId,
+        name: `${parent.name} — ${part.name}`,
+        category: 'imported',
+        templateId: 'imported.mesh',
+        color: part.color,
+        uvMode: parent.uvMode ?? 'tile',
+        uvRepeat: parent.uvRepeat ?? 1,
+        visible: true,
+        transform: part.transform,
+      };
+      useSceneStore.getState().addEntity(entity);
+      this.engine?.addImportedObject(partId, part.object);
+      createdIds.push(partId);
+    });
+
+    useEditorStore.getState().setSelectedEntities(createdIds);
+    this.engine.setSelectedEntities(createdIds);
+    this.syncHistoryFlags();
+    return createdIds.length;
   }
 
   resetSelectedTransform(): void {
@@ -170,52 +287,63 @@ export class SceneController {
   }
 
   setSelectedColor(hex: string): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    useSceneStore.getState().addEntity({ ...entity, color: hex });
-    this.engine?.setEntityColor(id, hex);
+    const ids = this.getTargetEntityIds();
+    const partMode = useEditorStore.getState().partMaterialMode;
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      if (!partMode) useSceneStore.getState().addEntity({ ...entity, color: hex });
+      this.engine?.setEntityColor(id, hex);
+    }
   }
 
   rotateSelectedY(deltaDeg: number): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    const before = cloneTransform(entity.transform);
-    const after = cloneTransform(entity.transform);
-    after.rotation[1] += (deltaDeg * Math.PI) / 180;
-    this.commitTransform(id, before, after);
+    const ids = this.getTargetEntityIds();
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      const before = cloneTransform(entity.transform);
+      const after = cloneTransform(entity.transform);
+      after.rotation[1] += (deltaDeg * Math.PI) / 180;
+      this.commitTransform(id, before, after);
+    }
   }
 
   snapSelectedToGround(): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    const before = cloneTransform(entity.transform);
-    const after = cloneTransform(entity.transform);
-    after.position[1] = 0;
-    this.commitTransform(id, before, after);
+    const ids = this.getTargetEntityIds();
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      const before = cloneTransform(entity.transform);
+      const after = cloneTransform(entity.transform);
+      after.position[1] = 0;
+      this.commitTransform(id, before, after);
+    }
   }
 
   toggleSelectedVisibility(): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    const next = !entity.visible;
-    const prev = entity.visible;
+    const ids = this.getTargetEntityIds();
+    if (ids.length === 0) return;
+    const primary = useSceneStore.getState().entities[ids[ids.length - 1]];
+    if (!primary) return;
+    const next = !primary.visible;
+    const prevMap = ids.map((id) => ({
+      id,
+      prev: useSceneStore.getState().entities[id]?.visible ?? true,
+    }));
     this.history.execute({
       label: next ? 'إظهار' : 'إخفاء',
       execute: () => {
-        useSceneStore.getState().setVisibility(id, next);
-        this.engine?.setEntityVisibility(id, next);
+        prevMap.forEach(({ id }) => {
+          useSceneStore.getState().setVisibility(id, next);
+          this.engine?.setEntityVisibility(id, next);
+        });
       },
       undo: () => {
-        useSceneStore.getState().setVisibility(id, prev);
-        this.engine?.setEntityVisibility(id, prev);
+        prevMap.forEach(({ id, prev }) => {
+          useSceneStore.getState().setVisibility(id, prev);
+          this.engine?.setEntityVisibility(id, prev);
+        });
       },
     });
     this.syncHistoryFlags();
@@ -325,19 +453,21 @@ export class SceneController {
     };
     useSceneStore.getState().addEntity(entity);
     this.engine.addImportedObject(id, obj);
-    useEditorStore.getState().selectEntity(id);
+    useEditorStore.getState().selectEntity(id, false);
     this.engine.setSelectedEntity(id);
     return entity;
   }
 
   applyMaterialPreset(preset: MaterialPresetId): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    useSceneStore.getState().addEntity({ ...entity, materialPreset: preset });
-    this.engine?.applyMaterialPreset(id, preset);
-    this.engine?.updateMaterialUV(id, entity.uvMode ?? 'tile', entity.uvRepeat ?? 2);
+    const ids = this.getTargetEntityIds();
+    const partMode = useEditorStore.getState().partMaterialMode;
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      if (!partMode) useSceneStore.getState().addEntity({ ...entity, materialPreset: preset });
+      this.engine?.applyMaterialPreset(id, preset);
+      this.engine?.updateMaterialUV(id, entity.uvMode ?? 'tile', entity.uvRepeat ?? 2);
+    }
   }
 
   async applyCustomTextureFile(file: File): Promise<void> {
@@ -350,12 +480,13 @@ export class SceneController {
   }
 
   setSelectedUVMapping(uvMode: UVMode, uvRepeat: number): void {
-    const id = useEditorStore.getState().selectedEntityId;
-    if (!id) return;
-    const entity = useSceneStore.getState().entities[id];
-    if (!entity) return;
-    useSceneStore.getState().addEntity({ ...entity, uvMode, uvRepeat });
-    this.engine?.updateMaterialUV(id, uvMode, uvRepeat);
+    const ids = this.getTargetEntityIds();
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      useSceneStore.getState().addEntity({ ...entity, uvMode, uvRepeat });
+      this.engine?.updateMaterialUV(id, uvMode, uvRepeat);
+    }
   }
 
   arrayCloneSelected(count: number, spacing = 4.0, axis: 'x' | 'z' = 'z'): number {

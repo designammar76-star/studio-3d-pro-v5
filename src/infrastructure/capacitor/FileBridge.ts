@@ -9,6 +9,13 @@ import { Share } from '@capacitor/share';
  */
 export const EXPORT_FOLDER_NAME = 'Studio 3d pro models';
 
+export interface SavedModelFile {
+  name: string;
+  sizeBytes: number;
+  mtime: number;
+  uri: string;
+}
+
 export function sanitizeFilename(filename: string): string {
   const cleaned = filename.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
   return cleaned.length > 0 ? cleaned : 'studio_3d_export.bin';
@@ -34,6 +41,13 @@ export function getDisplayExportPath(filename: string): string {
   return `Documents/${EXPORT_FOLDER_NAME}/${sanitizeFilename(filename)}`;
 }
 
+export function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -55,7 +69,7 @@ async function ensureExportFolder(): Promise<void> {
       recursive: true,
     });
   } catch {
-    // Folder may already exist on Android; writeFile with recursive: true handles it cleanly.
+    // Folder may already exist; writeFile with recursive: true handles creation cleanly.
   }
 }
 
@@ -87,9 +101,8 @@ export async function saveAndShareBlob(
       }
       return getDisplayExportPath(safeName);
     } catch {
-      // Fallback for older Android WebViews or restricted document storage:
       const fallback = await Filesystem.writeFile({
-        path: `${EXPORT_FOLDER_NAME}/${safeName}`,
+        path: targetPath,
         data,
         directory: Directory.Cache,
         recursive: true,
@@ -111,4 +124,46 @@ export async function saveAndShareBlob(
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return safeName;
+}
+
+/**
+ * Lists exported files stored inside Documents/Studio 3d pro models on Android.
+ */
+export async function listExportedFiles(): Promise<SavedModelFile[]> {
+  if (!Capacitor.isNativePlatform()) return [];
+  try {
+    await ensureExportFolder();
+    const res = await Filesystem.readdir({
+      path: EXPORT_FOLDER_NAME,
+      directory: Directory.Documents,
+    });
+    return res.files
+      .filter((f) => f.type === 'file')
+      .map((f) => ({
+        name: f.name,
+        sizeBytes: typeof f.size === 'number' ? f.size : 0,
+        mtime: typeof f.mtime === 'number' ? f.mtime : 0,
+        uri: f.uri,
+      }))
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch {
+    return [];
+  }
+}
+
+export async function shareExportedFile(file: SavedModelFile): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  await Share.share({
+    title: file.name,
+    url: file.uri,
+    dialogTitle: 'مشاركة الملف',
+  });
+}
+
+export async function deleteExportedFile(filename: string): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  await Filesystem.deleteFile({
+    path: `${EXPORT_FOLDER_NAME}/${sanitizeFilename(filename)}`,
+    directory: Directory.Documents,
+  });
 }

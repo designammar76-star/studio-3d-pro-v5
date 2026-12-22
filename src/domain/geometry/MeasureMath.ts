@@ -1,4 +1,5 @@
 import type { Vec3 } from '../scene/types';
+import type { MeasurementUnit } from './SnapMath';
 
 export interface MeasureResult {
   start: Vec3;
@@ -52,12 +53,21 @@ export function computeBoundingDimensions(min: Vec3, max: Vec3): BoundingDimensi
 }
 
 /**
- * Human-readable metric formatting (m / cm).
+ * Human-readable metric formatting respecting user-selected unit (m / cm).
  */
-export function formatMetric(meters: number): string {
-  if (!Number.isFinite(meters) || meters < 0) return '0.00 م';
+export function formatMetric(meters: number, unit?: MeasurementUnit): string {
+  if (!Number.isFinite(meters) || meters < 0) return unit === 'cm' ? '0.0 سم' : '0.00 م';
+  if (unit === 'cm') return `${(meters * 100).toFixed(1)} سم`;
+  if (unit === 'm') return `${meters.toFixed(2)} م`;
   if (meters < 1.0 && meters > 0) {
     return `${(meters * 100).toFixed(1)} سم`;
   }
   return `${meters.toFixed(2)} م`;
+}
+
+export function formatDimensions(dims: BoundingDimensions, unit: MeasurementUnit): string {
+  const factor = unit === 'cm' ? 100 : 1;
+  const suffix = unit === 'cm' ? 'سم' : 'م';
+  const dec = unit === 'cm' ? 1 : 2;
+  return `${(dims.width * factor).toFixed(dec)}×${(dims.height * factor).toFixed(dec)}×${(dims.depth * factor).toFixed(dec)} ${suffix}`;
 }

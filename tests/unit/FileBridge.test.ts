@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EXPORT_FOLDER_NAME,
   buildExportFilename,
+  formatFileSize,
   getDisplayExportPath,
   sanitizeFilename,
 } from '../../src/infrastructure/capacitor/FileBridge';
@@ -28,5 +29,12 @@ describe('FileBridge helpers', () => {
 
   it('formats user-facing Android display path', () => {
     expect(getDisplayExportPath('car.glb')).toBe('Documents/Studio 3d pro models/car.glb');
+  });
+
+  it('formats file sizes cleanly', () => {
+    expect(formatFileSize(0)).toBe('0 B');
+    expect(formatFileSize(512)).toBe('512 B');
+    expect(formatFileSize(2048)).toBe('2.0 KB');
+    expect(formatFileSize(3 * 1024 * 1024)).toBe('3.00 MB');
   });
 });
