@@ -44,7 +44,11 @@ export async function loadHDRFromFile(file: File): Promise<THREE.DataTexture> {
   const loader = new RGBELoader();
   const buffer = await file.arrayBuffer();
   const texData = loader.parse(buffer);
-  const texture = new THREE.DataTexture(texData.data, texData.width, texData.height);
+  const data =
+    texData.data instanceof Float32Array
+      ? new Float32Array(texData.data)
+      : new Uint8Array(texData.data);
+  const texture = new THREE.DataTexture(data, texData.width, texData.height, THREE.RGBAFormat);
   texture.mapping = THREE.EquirectangularReflectionMapping;
   texture.needsUpdate = true;
   return texture;

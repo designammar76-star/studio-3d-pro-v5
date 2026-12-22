@@ -29,7 +29,8 @@ export function exportSceneToOBJ(root: THREE.Object3D): Blob {
 export function exportSceneToSTL(root: THREE.Object3D): Blob {
   const exporter = new STLExporter();
   const data = exporter.parse(root, { binary: true });
-  return new Blob([data], { type: 'application/octet-stream' });
+  const copy = new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice();
+  return new Blob([copy], { type: 'application/octet-stream' });
 }
 
 export function captureCanvasPNG(canvas: HTMLCanvasElement): Promise<Blob> {
