@@ -1,14 +1,28 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import {
+  buildMeasureResult,
+  computeBoundingDimensions,
+  type BoundingDimensions,
+  type MeasureResult,
+} from '../../domain/geometry/MeasureMath';
 import type { CameraPreset, LightingPreset } from '../../domain/lighting/presets';
-import type { SceneEntity, TransformData } from '../../domain/scene/types';
+import type {
+  MaterialPresetId,
+  SceneEntity,
+  TransformData,
+  UVMode,
+  Vec3,
+} from '../../domain/scene/types';
+import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { buildTemplateObject } from '../adapters/TemplateFactory';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
 
 export interface EngineCallbacks {
   onSelect?: (entityId: string | null) => void;
   onTransformCommit?: (entityId: string, before: TransformData, after: TransformData) => void;
+  onMeasureUpdate?: (result: MeasureResult | null, hasStart: boolean) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }
@@ -16,6 +30,14 @@ export interface EngineCallbacks {
 export interface EngineOptions {
   maxDpr?: number;
   backgroundColor?: string;
+}
+
+export interface EngineRenderStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  objects: number;
 }
 
 /**
@@ -32,6 +54,7 @@ export class StudioEngine {
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private scene: THREE.Scene;
   private contentRoot = new THREE.Group();
+  private measureGroup = new THREE.Group();
   private camera: THREE.PerspectiveCamera;
   private orbit: OrbitControls | null = null;
   private transformGizmo: TransformControls | null = null;
@@ -44,11 +67,21 @@ export class StudioEngine {
   private axesHelper: THREE.AxesHelper;
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private planeHit = new THREE.Vector3();
 
   private objects = new Map<string, THREE.Object3D>();
+  private animatedTextures = new Set<THREE.Texture>();
   private entitySnapshots = new Map<string, SceneEntity>();
   private selectedId: string | null = null;
   private dragStartTransform: TransformData | null = null;
+
+  private measureMode = false;
+  private measureStart: Vec3 | null = null;
+  private measureMarkerGeo: THREE.SphereGeometry;
+  private measureMarkerMat: THREE.MeshBasicMaterial;
+  private measureLineMat: THREE.LineBasicMaterial;
+  private measureLine: THREE.Line | null = null;
 
   private rafId: number | null = null;
   private disposed = false;
@@ -71,7 +104,8 @@ export class StudioEngine {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(options.backgroundColor ?? '#0b0f17');
     this.contentRoot.name = 'StudioContentRoot';
-    this.scene.add(this.contentRoot);
+    this.measureGroup.name = 'StudioMeasureOverlay';
+    this.scene.add(this.contentRoot, this.measureGroup);
 
     const w = Math.max(1, canvas.clientWidth || window.innerWidth);
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
@@ -90,6 +124,10 @@ export class StudioEngine {
     this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.5);
     this.rimLight.position.set(-7, 5, -8);
     this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
+
+    this.measureMarkerGeo = new THREE.SphereGeometry(0.11, 14, 14);
+    this.measureMarkerMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, depthTest: false });
+    this.measureLineMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, depthTest: false });
 
     this.initRenderer();
     this.bindEvents();
@@ -185,10 +223,61 @@ export class StudioEngine {
     this.callbacks.onContextRestored?.();
   }
 
+  private handleMeasurePick(rect: DOMRect, e: PointerEvent): void {
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const candidates = Array.from(this.objects.values()).filter((o) => o.visible);
+    const hits = this.raycaster.intersectObjects(candidates, true);
+    let point: Vec3 | null = null;
+    if (hits.length > 0) {
+      const p = hits[0].point;
+      point = [p.x, p.y, p.z];
+    } else if (this.raycaster.ray.intersectPlane(this.groundPlane, this.planeHit)) {
+      point = [this.planeHit.x, this.planeHit.y, this.planeHit.z];
+    }
+    if (!point) return;
+
+    if (!this.measureStart) {
+      this.clearMeasureVisuals();
+      this.measureStart = point;
+      const m = new THREE.Mesh(this.measureMarkerGeo, this.measureMarkerMat);
+      m.position.set(point[0], point[1], point[2]);
+      m.renderOrder = 999;
+      this.measureGroup.add(m);
+      this.callbacks.onMeasureUpdate?.(null, true);
+      return;
+    }
+
+    const start = this.measureStart;
+    this.measureStart = null;
+    const endMarker = new THREE.Mesh(this.measureMarkerGeo, this.measureMarkerMat);
+    endMarker.position.set(point[0], point[1], point[2]);
+    endMarker.renderOrder = 999;
+    this.measureGroup.add(endMarker);
+
+    const lineGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(start[0], start[1], start[2]),
+      new THREE.Vector3(point[0], point[1], point[2]),
+    ]);
+    this.measureLine = new THREE.Line(lineGeo, this.measureLineMat);
+    this.measureLine.renderOrder = 999;
+    this.measureGroup.add(this.measureLine);
+
+    const result = buildMeasureResult(start, point);
+    this.callbacks.onMeasureUpdate?.(result, false);
+  }
+
   private onPointerDown(e: PointerEvent): void {
     if (this.contextLost || this.disposed || this.transformGizmo?.dragging) return;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
+
+    if (this.measureMode) {
+      this.handleMeasurePick(rect, e);
+      return;
+    }
 
     this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -199,6 +288,70 @@ export class StudioEngine {
     const hitId = hits.length > 0 ? (hits[0].object.userData.entityId as string | undefined) ?? null : null;
     this.setSelectedEntity(hitId);
     this.callbacks.onSelect?.(hitId);
+  }
+
+  setMeasureMode(enabled: boolean): void {
+    this.measureMode = enabled;
+    this.measureStart = null;
+    if (enabled) {
+      this.transformGizmo?.detach();
+    } else {
+      this.clearMeasureVisuals();
+      if (this.selectedId) this.setSelectedEntity(this.selectedId);
+    }
+  }
+
+  clearMeasureVisuals(): void {
+    this.measureStart = null;
+    while (this.measureGroup.children.length > 0) {
+      const child = this.measureGroup.children[0];
+      this.measureGroup.remove(child);
+      if (child instanceof THREE.Line) {
+        child.geometry.dispose();
+      }
+    }
+    this.measureLine = null;
+  }
+
+  getEntityDimensions(id: string): BoundingDimensions | null {
+    const obj = this.objects.get(id);
+    if (!obj) return null;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return null;
+    return computeBoundingDimensions(
+      [box.min.x, box.min.y, box.min.z],
+      [box.max.x, box.max.y, box.max.z]
+    );
+  }
+
+  focusEntity(id: string): boolean {
+    const obj = this.objects.get(id);
+    if (!obj || !this.orbit) return false;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return false;
+    const center = new THREE.Vector3();
+    const size = new THREE.Vector3();
+    box.getCenter(center);
+    box.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z, 0.8);
+    const dist = maxDim * 2.2 + 1.5;
+    const dir = this.camera.position.clone().sub(this.orbit.target).normalize();
+    if (dir.lengthSq() < 0.001) dir.set(1, 0.8, 1).normalize();
+    this.orbit.target.copy(center);
+    this.camera.position.copy(center).add(dir.multiplyScalar(dist));
+    this.orbit.update();
+    return true;
+  }
+
+  getStats(): EngineRenderStats {
+    const info = this.renderer?.info;
+    return {
+      drawCalls: info?.render.calls ?? 0,
+      triangles: info?.render.triangles ?? 0,
+      geometries: info?.memory.geometries ?? 0,
+      textures: info?.memory.textures ?? 0,
+      objects: this.objects.size,
+    };
   }
 
   private createObjectForEntity(entity: SceneEntity): void {
@@ -249,6 +402,101 @@ export class StudioEngine {
     this.objects.set(id, object);
   }
 
+  applyMaterialPreset(id: string, preset: MaterialPresetId): void {
+    const obj = this.objects.get(id);
+    if (!obj) return;
+    const { material, animatedTexture } = createProceduralMaterial(preset, this.registry);
+    if (animatedTexture) this.animatedTextures.add(animatedTexture);
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        if (Array.isArray(child.material)) child.material.forEach((m) => this.registry.release(m));
+        else this.registry.release(child.material);
+        child.material = material;
+        this.registry.register(material);
+      }
+    });
+  }
+
+  async applyCustomTexture(
+    id: string,
+    file: File,
+    uvMode: UVMode = 'tile',
+    repeat = 2
+  ): Promise<void> {
+    const obj = this.objects.get(id);
+    if (!obj) throw new Error('يرجى تحديد مجسم أولاً.');
+    const url = URL.createObjectURL(file);
+    try {
+      const loader = new THREE.TextureLoader();
+      const tex = await loader.loadAsync(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      this.applyUVParamsToTexture(tex, uvMode, repeat);
+      this.registry.register(tex);
+      const material = this.registry.register(
+        new THREE.MeshStandardMaterial({
+          map: tex,
+          roughness: 0.6,
+          metalness: 0.08,
+        })
+      );
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          if (Array.isArray(child.material)) child.material.forEach((m) => this.registry.release(m));
+          else this.registry.release(child.material);
+          child.material = material;
+          this.registry.register(material);
+        }
+      });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  updateMaterialUV(id: string, uvMode: UVMode, repeat: number): void {
+    const obj = this.objects.get(id);
+    if (!obj) return;
+    obj.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+        if (child.material.map) {
+          this.applyUVParamsToTexture(child.material.map, uvMode, repeat);
+        }
+      }
+    });
+  }
+
+  private applyUVParamsToTexture(tex: THREE.Texture, uvMode: UVMode, repeat: number): void {
+    const r = Math.max(1, Math.min(12, repeat));
+    if (uvMode === 'fit') {
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(1, 1);
+    } else {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(r, r);
+    }
+    tex.needsUpdate = true;
+  }
+
+  moveCameraRelative(forward: number, turnRad: number): void {
+    if (!this.orbit) return;
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    dir.y = 0;
+    if (dir.lengthSq() > 0.0001) dir.normalize();
+    if (turnRad !== 0) {
+      const offset = this.camera.position.clone().sub(this.orbit.target);
+      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), turnRad);
+      this.camera.position.copy(this.orbit.target).add(offset);
+    }
+    if (forward !== 0) {
+      const delta = dir.multiplyScalar(forward);
+      this.camera.position.add(delta);
+      this.orbit.target.add(delta);
+    }
+    this.orbit.update();
+  }
+
   setEntityColor(id: string, hexColor: string): void {
     const obj = this.objects.get(id);
     if (!obj) return;
@@ -284,11 +532,12 @@ export class StudioEngine {
     for (const id of Array.from(this.objects.keys())) {
       this.removeEntity(id);
     }
+    this.clearMeasureVisuals();
   }
 
   setSelectedEntity(id: string | null): void {
     this.selectedId = id;
-    if (!id) {
+    if (!id || this.measureMode) {
       this.transformGizmo?.detach();
       return;
     }
@@ -379,6 +628,9 @@ export class StudioEngine {
         this.rafId = null;
         return;
       }
+      for (const tex of this.animatedTextures) {
+        tex.offset.y = (tex.offset.y + 0.006) % 1;
+      }
       this.orbit?.update();
       this.renderer?.render(this.scene, this.camera);
       this.rafId = requestAnimationFrame(tick);
@@ -398,12 +650,17 @@ export class StudioEngine {
     this.disposed = true;
     this.stopLoop();
     this.unbindEvents();
+    this.clearMeasureVisuals();
+    this.measureMarkerGeo.dispose();
+    this.measureMarkerMat.dispose();
+    this.measureLineMat.dispose();
     this.clearEnvironmentHDR();
     this.pmrem?.dispose();
     this.transformGizmo?.detach();
     this.transformGizmo?.dispose();
     this.orbit?.dispose();
     this.objects.clear();
+    this.animatedTextures.clear();
     this.entitySnapshots.clear();
     this.registry.disposeAll();
     this.gridHelper.geometry.dispose();

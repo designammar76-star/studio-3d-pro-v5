@@ -1,18 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { Viewport } from '../ui/viewport/Viewport';
 import { sceneController } from '../application/services/SceneController';
-import { CAMERA_PRESETS, LIGHTING_PRESETS } from '../domain/lighting/presets';
+import { formatMetric } from '../domain/geometry/MeasureMath';
+import { EXPORT_FOLDER_NAME } from '../infrastructure/capacitor/FileBridge';
+import {
+  CAMERA_PRESETS,
+  COLOR_GRADE_PRESETS,
+  LIGHTING_PRESETS,
+  type ColorGradeId,
+  type ColorGradeSettings,
+} from '../domain/lighting/presets';
 import { TEMPLATE_CATALOG } from '../domain/templates/catalog';
+import { MATERIAL_PRESET_LIST } from '../engine/materials/ProceduralMaterials';
 import { useEditorStore } from '../stores/editor.store';
 import { useSceneStore } from '../stores/scene.store';
 
-type DockTab = 'templates' | 'edit' | 'lighting' | 'camera' | 'files';
+type DockTab = 'templates' | 'city' | 'edit' | 'materials' | 'lighting' | 'camera' | 'files';
 
 export function App() {
   const [tab, setTab] = useState<DockTab>('templates');
   const [toast, setToast] = useState<string | null>(null);
+  const [exploreMode, setExploreMode] = useState(false);
+  const [grade, setGrade] = useState<ColorGradeSettings>(COLOR_GRADE_PRESETS.natural.settings);
+
   const modelInputRef = useRef<HTMLInputElement | null>(null);
   const hdrInputRef = useRef<HTMLInputElement | null>(null);
+  const texInputRef = useRef<HTMLInputElement | null>(null);
   const s3dInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedId = useEditorStore((s) => s.selectedEntityId);
@@ -20,17 +33,23 @@ export function App() {
   const activeCategory = useEditorStore((s) => s.activeCategory);
   const gridVisible = useEditorStore((s) => s.gridVisible);
   const gridSnap = useEditorStore((s) => s.gridSnap);
+  const measureMode = useEditorStore((s) => s.measureMode);
+  const measureResult = useEditorStore((s) => s.measureResult);
+  const measureHasStart = useEditorStore((s) => s.measureHasStart);
+  const showStats = useEditorStore((s) => s.showStats);
+  const renderStats = useEditorStore((s) => s.renderStats);
   const canUndo = useEditorStore((s) => s.canUndo);
   const canRedo = useEditorStore((s) => s.canRedo);
   const hasClipboard = useEditorStore((s) => s.hasClipboard);
   const contextStatus = useEditorStore((s) => s.contextStatus);
   const errorMessage = useEditorStore((s) => s.errorMessage);
-  const entityCount = useSceneStore((s) => s.entityOrder.length);
-  const selected = useSceneStore((s) => (selectedId ? s.entities[selectedId] : null));
+  const entities = useSceneStore((s) => s.entities);
+  const entityOrder = useSceneStore((s) => s.entityOrder);
+  const selected = selectedId ? entities[selectedId] : null;
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2600);
   };
 
   useEffect(() => {
@@ -59,7 +78,18 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const applyGradePreset = (id: ColorGradeId) => {
+    const next = COLOR_GRADE_PRESETS[id].settings;
+    setGrade(next);
+    sceneController.setExposure(next.exposure);
+    notify(`فلتر: ${COLOR_GRADE_PRESETS[id].label}`);
+  };
+
+  const canvasFilter = `brightness(${grade.brightness}) contrast(${grade.contrast}) saturate(${grade.saturation}) hue-rotate(${grade.hueRotate}deg) sepia(${grade.sepia})`;
   const visibleTemplates = TEMPLATE_CATALOG.filter((t) => t.category === activeCategory);
+  const selectedDims = selectedId ? sceneController.getSelectedDimensions() : null;
+  const currentUvMode = selected?.uvMode ?? 'tile';
+  const currentUvRepeat = selected?.uvRepeat ?? 2;
 
   return (
     <div className="app-shell" dir="rtl">
@@ -67,7 +97,7 @@ export function App() {
         ref={modelInputRef}
         type="file"
         hidden
-        accept=".glb,.gltf,.obj,.stl,.fbx"
+        accept="*/*"
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) {
@@ -82,10 +112,28 @@ export function App() {
         }}
       />
       <input
+        ref={texInputRef}
+        type="file"
+        hidden
+        accept="image/*"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            try {
+              await sceneController.applyCustomTextureFile(f);
+              notify(`تم تطبيق الصورة: ${f.name}`);
+            } catch (err) {
+              notify(err instanceof Error ? err.message : 'فشل تحميل الصورة');
+            }
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
         ref={hdrInputRef}
         type="file"
         hidden
-        accept=".hdr"
+        accept="*/*"
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) {
@@ -103,7 +151,7 @@ export function App() {
         ref={s3dInputRef}
         type="file"
         hidden
-        accept=".s3d,.zip"
+        accept="*/*"
         onChange={async (e) => {
           const f = e.target.files?.[0];
           if (f) {
@@ -120,24 +168,61 @@ export function App() {
 
       <header className="topbar">
         <div>
-          <h1>Studio 3D Pro v5</h1>
-          <span className="subtitle">{entityCount} مجسم • WebGL2</span>
+          <h1>Studio 3D Pro v5.4</h1>
+          <span className="subtitle">{entityOrder.length} مجسم • WebGL2</span>
         </div>
         <div className="top-actions">
-          <button className="icon-btn" disabled={!canUndo} onClick={() => sceneController.undo()} title="تراجع">↶</button>
-          <button className="icon-btn" disabled={!canRedo} onClick={() => sceneController.redo()} title="إعادة">↷</button>
+          <button
+            className={`chip ${measureMode ? 'info-active' : ''}`}
+            onClick={() => sceneController.setMeasureMode(!measureMode)}
+            aria-label="أداة القياس"
+          >
+            قياس
+          </button>
+          <button className="icon-btn" disabled={!canUndo} onClick={() => sceneController.undo()} aria-label="تراجع">↶</button>
+          <button className="icon-btn" disabled={!canRedo} onClick={() => sceneController.redo()} aria-label="إعادة">↷</button>
           <button className={`chip ${gridSnap ? 'active' : ''}`} onClick={() => sceneController.toggleGridSnap()}>⊞ 0.5</button>
         </div>
       </header>
 
-      <main className="viewport-wrap">
+      <main className="viewport-wrap" style={{ filter: canvasFilter }}>
         <Viewport />
         {contextStatus !== 'active' && (
           <div className="status-banner">{errorMessage ?? 'مشكلة في عرض WebGL2'}</div>
         )}
-        <div className="selection-pill">
-          {selected ? `المحدد: ${selected.name}` : 'انقر على مجسم أو أضف قالباً'}
+        <div className={`selection-pill ${measureMode ? 'measure' : ''}`}>
+          {measureMode
+            ? measureResult
+              ? `المسافة: ${formatMetric(measureResult.distance)} (ΔX ${measureResult.delta[0].toFixed(2)} | ΔY ${measureResult.delta[1].toFixed(2)} | ΔZ ${measureResult.delta[2].toFixed(2)})`
+              : measureHasStart
+                ? 'انقر على النقطة الثانية لقياس المسافة'
+                : 'وضع القياس: انقر على النقطة الأولى'
+            : selected
+              ? selectedDims
+                ? `${selected.name} • ${selectedDims.width.toFixed(2)}×${selectedDims.height.toFixed(2)}×${selectedDims.depth.toFixed(2)} م`
+                : `المحدد: ${selected.name}`
+              : entityOrder.length === 0
+                ? 'ابدأ بإضافة قالب أو استيراد ملف 3D'
+                : 'انقر على مجسم لتحديده'}
         </div>
+        {showStats && (
+          <div className="stats-pill" dir="ltr">
+            <div>Draws: {renderStats.drawCalls}</div>
+            <div>Tris: {renderStats.triangles.toLocaleString()}</div>
+            <div>Geo: {renderStats.geometries} | Tex: {renderStats.textures}</div>
+            <div>Objects: {renderStats.objects}</div>
+          </div>
+        )}
+        {exploreMode && (
+          <div className="explore-pad" aria-label="التحكم في الاستكشاف">
+            <button onClick={() => sceneController.moveExplore(0.8, 0)}>▲</button>
+            <div className="explore-row">
+              <button onClick={() => sceneController.moveExplore(0, 0.22)}>◀</button>
+              <button onClick={() => sceneController.moveExplore(-0.8, 0)}>▼</button>
+              <button onClick={() => sceneController.moveExplore(0, -0.22)}>▶</button>
+            </div>
+          </div>
+        )}
         {toast && <div className="toast-pill">{toast}</div>}
       </main>
 
@@ -156,8 +241,70 @@ export function App() {
           </div>
         )}
 
+        {tab === 'city' && (
+          <div className="rail">
+            <button
+              className="chip active"
+              disabled={!selectedId}
+              onClick={() => {
+                const ok = sceneController.snapSelectedRoadToNearest();
+                notify(ok ? 'تم التصاق الشارع بأقرب حافة!' : 'لا يوجد شارع قريب للالتصاق');
+              }}
+            >
+              التصاق حافة
+            </button>
+            <button
+              className="chip"
+              disabled={!selectedId}
+              onClick={() => {
+                const n = sceneController.arrayCloneSelected(3, 4.0, 'z');
+                notify(`تم التكرار الخطي (${n} عناصر)`);
+              }}
+            >
+              تكرار ×3 (Z)
+            </button>
+            <button
+              className="chip"
+              disabled={!selectedId}
+              onClick={() => {
+                const n = sceneController.arrayCloneSelected(3, 4.0, 'x');
+                notify(`تم التكرار الخطي (${n} عناصر)`);
+              }}
+            >
+              تكرار ×3 (X)
+            </button>
+            <button
+              className="chip"
+              disabled={!selectedId}
+              onClick={() => {
+                const n = sceneController.gridCloneSelected(2, 2, 4.0);
+                notify(`تم التكرار الشبكي (${n} عناصر)`);
+              }}
+            >
+              شبكة 2×2
+            </button>
+            <button
+              className="chip"
+              disabled={!selectedId}
+              onClick={() => sceneController.rotateSelectedY(45)}
+            >
+              تدوير 45°
+            </button>
+          </div>
+        )}
+
         {tab === 'edit' && (
           <div className="rail">
+            <select
+              className="obj-select"
+              value={selectedId ?? ''}
+              onChange={(e) => useEditorStore.getState().selectEntity(e.target.value || null)}
+            >
+              <option value="">— اختر مجسماً —</option>
+              {entityOrder.map((id) => (
+                <option key={id} value={id}>{entities[id]?.name ?? id}</option>
+              ))}
+            </select>
             {(['translate', 'rotate', 'scale'] as const).map((m) => (
               <button
                 key={m}
@@ -167,16 +314,11 @@ export function App() {
                 {m === 'translate' ? 'تحريك' : m === 'rotate' ? 'تدوير' : 'حجم'}
               </button>
             ))}
+            <button className="chip" disabled={!selectedId} onClick={() => sceneController.focusSelected()}>تركيز</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.rotateSelectedY(45)}>↻ 45°</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.rotateSelectedY(90)}>↻ 90°</button>
             <button className="chip" disabled={!selectedId} onClick={() => sceneController.snapSelectedToGround()}>أرض 0</button>
-            <input
-              type="color"
-              className="color-input"
-              disabled={!selectedId}
-              value={selected?.color ?? '#e11d48'}
-              onChange={(e) => sceneController.setSelectedColor(e.target.value)}
-            />
+            <button className="chip" disabled={!selectedId} onClick={() => { sceneController.resetSelectedTransform(); notify('تم التوسيط'); }}>توسيط</button>
             <button className="chip" disabled={!selectedId} onClick={() => { if (sceneController.copySelected()) notify('تم النسخ'); }}>نسخ</button>
             <button className="chip" disabled={!hasClipboard} onClick={() => { if (sceneController.pasteClipboard()) notify('تم اللصق'); }}>لصق</button>
             <button className="chip" disabled={!selectedId} onClick={() => { if (sceneController.duplicateSelected()) notify('تم التكرار'); }}>تكرار</button>
@@ -187,6 +329,67 @@ export function App() {
           </div>
         )}
 
+        {tab === 'materials' && (
+          <div className="rail">
+            <input
+              type="color"
+              className="color-input"
+              disabled={!selectedId}
+              value={selected?.color ?? '#e11d48'}
+              onChange={(e) => sceneController.setSelectedColor(e.target.value)}
+            />
+            <button
+              className="chip active"
+              disabled={!selectedId}
+              onClick={() => texInputRef.current?.click()}
+            >
+              رفع صورة إكساء
+            </button>
+            <button
+              className={`chip ${currentUvMode === 'tile' ? 'info-active' : ''}`}
+              disabled={!selectedId}
+              onClick={() => sceneController.setSelectedUVMapping('tile', currentUvRepeat)}
+            >
+              مكرر (Tile)
+            </button>
+            <button
+              className={`chip ${currentUvMode === 'fit' ? 'info-active' : ''}`}
+              disabled={!selectedId}
+              onClick={() => sceneController.setSelectedUVMapping('fit', 1)}
+            >
+              ملاءمة (Fit)
+            </button>
+            {currentUvMode === 'tile' && (
+              <label className="slider-wrap">
+                <span>تكرار {currentUvRepeat}</span>
+                <input
+                  type="range"
+                  min="1"
+                  max="8"
+                  step="1"
+                  disabled={!selectedId}
+                  value={currentUvRepeat}
+                  onChange={(e) => sceneController.setSelectedUVMapping('tile', parseInt(e.target.value, 10))}
+                />
+              </label>
+            )}
+            <span className="sep" />
+            {MATERIAL_PRESET_LIST.map((m) => (
+              <button
+                key={m.id}
+                className="chip"
+                disabled={!selectedId}
+                onClick={() => {
+                  sceneController.applyMaterialPreset(m.id);
+                  notify(`خامة: ${m.label}`);
+                }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {tab === 'lighting' && (
           <div className="rail">
             {LIGHTING_PRESETS.map((p) => (
@@ -194,16 +397,36 @@ export function App() {
                 {p.label}
               </button>
             ))}
-            <button className="chip" onClick={() => hdrInputRef.current?.click()}>تحميل HDR</button>
+            <button className="chip" onClick={() => hdrInputRef.current?.click()}>HDR</button>
+            <span className="sep" />
+            {(Object.keys(COLOR_GRADE_PRESETS) as ColorGradeId[]).map((gid) => (
+              <button key={gid} className="chip" onClick={() => applyGradePreset(gid)}>
+                {COLOR_GRADE_PRESETS[gid].label}
+              </button>
+            ))}
             <label className="slider-wrap">
               <span>تعريض</span>
               <input
-                type="range"
-                min="0.4"
-                max="2.2"
-                step="0.05"
-                defaultValue="1.0"
-                onChange={(e) => sceneController.setExposure(parseFloat(e.target.value))}
+                type="range" min="0.4" max="2.2" step="0.05" value={grade.exposure}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  setGrade((g) => ({ ...g, exposure: v }));
+                  sceneController.setExposure(v);
+                }}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>تباين</span>
+              <input
+                type="range" min="0.6" max="1.8" step="0.05" value={grade.contrast}
+                onChange={(e) => setGrade((g) => ({ ...g, contrast: parseFloat(e.target.value) }))}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>تشبع</span>
+              <input
+                type="range" min="0.0" max="2.0" step="0.05" value={grade.saturation}
+                onChange={(e) => setGrade((g) => ({ ...g, saturation: parseFloat(e.target.value) }))}
               />
             </label>
           </div>
@@ -217,13 +440,21 @@ export function App() {
               </button>
             ))}
             <button className={`chip ${gridVisible ? 'active' : ''}`} onClick={() => sceneController.toggleGrid()}>الشبكة</button>
+            <button className={`chip ${exploreMode ? 'active' : ''}`} onClick={() => setExploreMode((v) => !v)}>استكشاف</button>
+            <button className={`chip ${measureMode ? 'info-active' : ''}`} onClick={() => sceneController.setMeasureMode(!measureMode)}>قياس 3D</button>
+            {measureMode && (
+              <button className="chip" onClick={() => sceneController.clearMeasurements()}>مسح القياس</button>
+            )}
+            <button className={`chip ${showStats ? 'active' : ''}`} onClick={() => sceneController.toggleStats()}>إحصائيات GPU</button>
           </div>
         )}
 
         {tab === 'files' && (
           <div className="rail">
+            <span className="folder-badge" dir="ltr">📁 Documents/{EXPORT_FOLDER_NAME}</span>
             <button className="chip active" onClick={() => modelInputRef.current?.click()}>استيراد مجسم</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('glb'); notify(`تم حفظ ${p}`); }}>GLB</button>
+            <button className="chip" onClick={async () => { const p = await sceneController.exportAs('fbx'); notify(`تم حفظ ${p}`); }}>FBX</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('obj'); notify(`تم حفظ ${p}`); }}>OBJ</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('stl'); notify(`تم حفظ ${p}`); }}>STL</button>
             <button className="chip" onClick={async () => { const p = await sceneController.exportAs('png'); notify(`تم حفظ ${p}`); }}>PNG</button>
@@ -236,11 +467,34 @@ export function App() {
         )}
 
         <nav className="main-tabs" aria-label="الأقسام الرئيسية">
-          <button className={`nav-tab ${tab === 'templates' ? 'active' : ''}`} onClick={() => setTab('templates')}>القوالب</button>
-          <button className={`nav-tab ${tab === 'edit' ? 'active' : ''}`} onClick={() => setTab('edit')}>تحرير</button>
-          <button className={`nav-tab ${tab === 'lighting' ? 'active' : ''}`} onClick={() => setTab('lighting')}>إضاءة</button>
-          <button className={`nav-tab ${tab === 'camera' ? 'active' : ''}`} onClick={() => setTab('camera')}>كاميرا</button>
-          <button className={`nav-tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>ملفات</button>
+          <button className={`nav-tab ${tab === 'templates' ? 'active' : ''}`} onClick={() => setTab('templates')}>
+            <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>قوالب</span>
+          </button>
+          <button className={`nav-tab ${tab === 'city' ? 'active' : ''}`} onClick={() => setTab('city')}>
+            <svg viewBox="0 0 24 24"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-4h6v4"/></svg>
+            <span>مدينة</span>
+          </button>
+          <button className={`nav-tab ${tab === 'edit' ? 'active' : ''}`} onClick={() => setTab('edit')}>
+            <svg viewBox="0 0 24 24"><polyline points="5 9 2 12 5 15"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>
+            <span>تحرير</span>
+          </button>
+          <button className={`nav-tab ${tab === 'materials' ? 'active' : ''}`} onClick={() => setTab('materials')}>
+            <svg viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>خامات</span>
+          </button>
+          <button className={`nav-tab ${tab === 'lighting' ? 'active' : ''}`} onClick={() => setTab('lighting')}>
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg>
+            <span>إضاءة</span>
+          </button>
+          <button className={`nav-tab ${tab === 'camera' ? 'active' : ''}`} onClick={() => setTab('camera')}>
+            <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>كاميرا</span>
+          </button>
+          <button className={`nav-tab ${tab === 'files' ? 'active' : ''}`} onClick={() => setTab('files')}>
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>ملفات</span>
+          </button>
         </nav>
       </section>
     </div>

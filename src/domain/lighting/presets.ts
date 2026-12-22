@@ -17,62 +17,44 @@ export interface LightingPreset {
 
 export const LIGHTING_PRESETS: LightingPreset[] = [
   {
-    id: 'studio',
-    label: 'استوديو',
-    keyColor: '#ffffff',
-    keyIntensity: 1.35,
-    keyPos: [8, 12, 6],
-    hemiSky: '#f8fafc',
-    hemiGround: '#1e293b',
-    hemiIntensity: 0.8,
-    rimColor: '#93c5fd',
-    rimIntensity: 0.5,
-    exposure: 1.0,
-    background: '#0b0f17',
+    id: 'studio', label: 'استوديو', keyColor: '#ffffff', keyIntensity: 1.35, keyPos: [8, 12, 6],
+    hemiSky: '#f8fafc', hemiGround: '#1e293b', hemiIntensity: 0.8,
+    rimColor: '#93c5fd', rimIntensity: 0.5, exposure: 1.0, background: '#0b0f17',
   },
   {
-    id: 'sunset',
-    label: 'غروب',
-    keyColor: '#ffb482',
-    keyIntensity: 1.65,
-    keyPos: [14, 5, 8],
-    hemiSky: '#fda4af',
-    hemiGround: '#1e1b2e',
-    hemiIntensity: 0.65,
-    rimColor: '#a78bfa',
-    rimIntensity: 0.55,
-    exposure: 1.08,
-    background: '#17111e',
+    id: 'sunset', label: 'غروب', keyColor: '#ffb482', keyIntensity: 1.65, keyPos: [14, 5, 8],
+    hemiSky: '#fda4af', hemiGround: '#1e1b2e', hemiIntensity: 0.65,
+    rimColor: '#a78bfa', rimIntensity: 0.55, exposure: 1.08, background: '#17111e',
   },
   {
-    id: 'showroom',
-    label: 'معرض',
-    keyColor: '#f8fafc',
-    keyIntensity: 1.55,
-    keyPos: [4, 15, 4],
-    hemiSky: '#ffffff',
-    hemiGround: '#334155',
-    hemiIntensity: 0.95,
-    rimColor: '#e2e8f0',
-    rimIntensity: 0.6,
-    exposure: 1.12,
-    background: '#141923',
+    id: 'showroom', label: 'معرض', keyColor: '#f8fafc', keyIntensity: 1.55, keyPos: [4, 15, 4],
+    hemiSky: '#ffffff', hemiGround: '#334155', hemiIntensity: 0.95,
+    rimColor: '#e2e8f0', rimIntensity: 0.6, exposure: 1.12, background: '#141923',
   },
   {
-    id: 'dramatic',
-    label: 'درامي',
-    keyColor: '#fff7ed',
-    keyIntensity: 1.9,
-    keyPos: [-10, 9, 4],
-    hemiSky: '#64748b',
-    hemiGround: '#090d14',
-    hemiIntensity: 0.35,
-    rimColor: '#f43f5e',
-    rimIntensity: 0.85,
-    exposure: 0.92,
-    background: '#06080d',
+    id: 'dramatic', label: 'درامي', keyColor: '#fff7ed', keyIntensity: 1.9, keyPos: [-10, 9, 4],
+    hemiSky: '#64748b', hemiGround: '#090d14', hemiIntensity: 0.35,
+    rimColor: '#f43f5e', rimIntensity: 0.85, exposure: 0.92, background: '#06080d',
   },
 ];
+
+export type ColorGradeId = 'natural' | 'cinema' | 'vivid' | 'mono';
+
+export interface ColorGradeSettings {
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  brightness: number;
+  hueRotate: number;
+  sepia: number;
+}
+
+export const COLOR_GRADE_PRESETS: Record<ColorGradeId, { label: string; settings: ColorGradeSettings }> = {
+  natural: { label: 'طبيعي', settings: { exposure: 1.0, contrast: 1.0, saturation: 1.0, brightness: 1.0, hueRotate: 0, sepia: 0 } },
+  cinema:  { label: 'سينمائي', settings: { exposure: 1.05, contrast: 1.18, saturation: 0.9, brightness: 0.96, hueRotate: -6, sepia: 0.14 } },
+  vivid:   { label: 'زاهي', settings: { exposure: 1.1, contrast: 1.14, saturation: 1.42, brightness: 1.04, hueRotate: 0, sepia: 0 } },
+  mono:    { label: 'أحادي', settings: { exposure: 1.02, contrast: 1.25, saturation: 0.0, brightness: 1.0, hueRotate: 0, sepia: 0.04 } },
+};
 
 export type CameraPresetId = 'hero' | 'front' | 'side' | 'rear' | 'top';
 

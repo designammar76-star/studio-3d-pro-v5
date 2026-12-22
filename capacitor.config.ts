@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.studio3d.pro',
-  appName: 'Studio 3D Pro',
+  appId: 'com.studio3d.pro.v5',
+  appName: 'Studio 3D Pro v5',
   webDir: 'dist',
   android: {
     allowMixedContent: false,

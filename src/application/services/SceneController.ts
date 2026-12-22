@@ -1,10 +1,18 @@
+import {
+  computeSnappedRoadPosition,
+  generateGridArray,
+  generateLinearArray,
+} from '../../domain/city/CityMath';
+import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
 import { CAMERA_PRESETS, LIGHTING_PRESETS, type CameraPresetId, type LightingPresetId } from '../../domain/lighting/presets';
 import {
   cloneTransform,
   createDefaultTransform,
+  type MaterialPresetId,
   type SceneEntity,
   type TemplateId,
   type TransformData,
+  type UVMode,
 } from '../../domain/scene/types';
 import { getTemplateMeta } from '../../domain/templates/catalog';
 import type { StudioEngine } from '../../engine/core/Engine';
@@ -14,8 +22,9 @@ import {
   exportSceneToOBJ,
   exportSceneToSTL,
 } from '../../formats/exporters/ExporterAdapter';
+import { exportSceneToFBX } from '../../formats/exporters/FBXExporterAdapter';
 import { loadHDRFromFile, loadModelFromFile } from '../../formats/importers/ImporterAdapter';
-import { saveAndShareBlob } from '../../infrastructure/capacitor/FileBridge';
+import { buildExportFilename, saveAndShareBlob } from '../../infrastructure/capacitor/FileBridge';
 import {
   loadAutosave,
   packProjectToS3D,
@@ -43,6 +52,7 @@ export class SceneController {
       engine.setGridVisible(ed.gridVisible);
       engine.setGridSnap(ed.gridSnap, ed.gridStep);
       engine.setTransformMode(ed.transformMode);
+      engine.setMeasureMode(ed.measureMode);
       const preset = LIGHTING_PRESETS.find((p) => p.id === this.lightingPreset) ?? LIGHTING_PRESETS[0];
       engine.applyLightingPreset(preset);
     }
@@ -77,6 +87,8 @@ export class SceneController {
       category: meta.category,
       templateId,
       color: meta.defaultColor,
+      uvMode: 'tile',
+      uvRepeat: 2,
       visible: true,
       transform: createDefaultTransform(offset, 0, 0),
     };
@@ -116,6 +128,45 @@ export class SceneController {
       },
     });
     this.syncHistoryFlags();
+  }
+
+  resetSelectedTransform(): void {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return;
+    this.commitTransform(id, entity.transform, createDefaultTransform(0, 0, 0));
+  }
+
+  focusSelected(): boolean {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return false;
+    return this.engine.focusEntity(id);
+  }
+
+  getSelectedDimensions(): BoundingDimensions | null {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return null;
+    return this.engine.getEntityDimensions(id);
+  }
+
+  setMeasureMode(enabled: boolean): void {
+    useEditorStore.getState().setMeasureMode(enabled);
+    this.engine?.setMeasureMode(enabled);
+  }
+
+  clearMeasurements(): void {
+    this.engine?.clearMeasureVisuals();
+    useEditorStore.getState().setMeasureResult(null);
+    useEditorStore.getState().setMeasureHasStart(false);
+  }
+
+  toggleStats(): void {
+    const next = !useEditorStore.getState().showStats;
+    useEditorStore.getState().setShowStats(next);
+    if (next && this.engine) {
+      useEditorStore.getState().setRenderStats(this.engine.getStats());
+    }
   }
 
   setSelectedColor(hex: string): void {
@@ -257,13 +308,116 @@ export class SceneController {
     if (preset) this.engine?.applyCameraPreset(preset);
   }
 
-  async importModelFile(file: File): Promise<void> {
-    if (!this.engine) return;
+  async importModelFile(file: File): Promise<SceneEntity | null> {
+    if (!this.engine) return null;
     const obj = await loadModelFromFile(file);
     const id = `imported-${seq++}`;
+    const entity: SceneEntity = {
+      id,
+      name: file.name || `مستورد ${seq - 1}`,
+      category: 'imported',
+      templateId: 'imported.mesh',
+      color: '#cbd5e1',
+      uvMode: 'tile',
+      uvRepeat: 1,
+      visible: true,
+      transform: createDefaultTransform(0, 0, 0),
+    };
+    useSceneStore.getState().addEntity(entity);
     this.engine.addImportedObject(id, obj);
     useEditorStore.getState().selectEntity(id);
     this.engine.setSelectedEntity(id);
+    return entity;
+  }
+
+  applyMaterialPreset(preset: MaterialPresetId): void {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return;
+    useSceneStore.getState().addEntity({ ...entity, materialPreset: preset });
+    this.engine?.applyMaterialPreset(id, preset);
+    this.engine?.updateMaterialUV(id, entity.uvMode ?? 'tile', entity.uvRepeat ?? 2);
+  }
+
+  async applyCustomTextureFile(file: File): Promise<void> {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) throw new Error('يرجى تحديد مجسم أولاً.');
+    const entity = useSceneStore.getState().entities[id];
+    const uvMode = entity?.uvMode ?? 'tile';
+    const uvRepeat = entity?.uvRepeat ?? 2;
+    await this.engine.applyCustomTexture(id, file, uvMode, uvRepeat);
+  }
+
+  setSelectedUVMapping(uvMode: UVMode, uvRepeat: number): void {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return;
+    useSceneStore.getState().addEntity({ ...entity, uvMode, uvRepeat });
+    this.engine?.updateMaterialUV(id, uvMode, uvRepeat);
+  }
+
+  arrayCloneSelected(count: number, spacing = 4.0, axis: 'x' | 'z' = 'z'): number {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return 0;
+    const base = useSceneStore.getState().entities[id];
+    if (!base) return 0;
+    const transforms = generateLinearArray(base.transform, count, spacing, axis);
+    const created: SceneEntity[] = transforms.map((t, idx) => ({
+      ...base,
+      id: `${base.templateId.replace('.', '-')}-${seq++}`,
+      name: `${base.name} #${idx + 1}`,
+      transform: t,
+    }));
+    this.history.execute({
+      label: `تكرار خطي ×${count}`,
+      execute: () => created.forEach((e) => this.addEntityInternal(e)),
+      undo: () => created.forEach((e) => this.removeEntityInternal(e.id)),
+    });
+    this.syncHistoryFlags();
+    return created.length;
+  }
+
+  gridCloneSelected(cols = 2, rows = 2, spacing = 4.0): number {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return 0;
+    const base = useSceneStore.getState().entities[id];
+    if (!base) return 0;
+    const transforms = generateGridArray(base.transform, cols, rows, spacing, spacing);
+    const created: SceneEntity[] = transforms.map((t, idx) => ({
+      ...base,
+      id: `${base.templateId.replace('.', '-')}-${seq++}`,
+      name: `${base.name} G${idx + 1}`,
+      transform: t,
+    }));
+    this.history.execute({
+      label: `تكرار شبكي ${cols}×${rows}`,
+      execute: () => created.forEach((e) => this.addEntityInternal(e)),
+      undo: () => created.forEach((e) => this.removeEntityInternal(e.id)),
+    });
+    this.syncHistoryFlags();
+    return created.length;
+  }
+
+  snapSelectedRoadToNearest(): boolean {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id) return false;
+    const st = useSceneStore.getState();
+    const target = st.entities[id];
+    if (!target) return false;
+    const others = st.entityOrder.map((eid) => st.entities[eid]).filter(Boolean);
+    const snappedPos = computeSnappedRoadPosition(target, others, 3.0);
+    if (!snappedPos) return false;
+    const before = cloneTransform(target.transform);
+    const after = cloneTransform(target.transform);
+    after.position = snappedPos;
+    this.commitTransform(id, before, after);
+    return true;
+  }
+
+  moveExplore(forward: number, turnRad: number): void {
+    this.engine?.moveCameraRelative(forward, turnRad);
   }
 
   async importHDRFile(file: File): Promise<void> {
@@ -272,15 +426,17 @@ export class SceneController {
     this.engine.setEnvironmentHDR(tex);
   }
 
-  async exportAs(format: 'glb' | 'obj' | 'stl' | 'png'): Promise<string> {
+  async exportAs(format: 'glb' | 'obj' | 'stl' | 'fbx' | 'png'): Promise<string> {
     if (!this.engine) throw new Error('المحرك غير جاهز');
     const root = this.engine.getExportRoot();
     let blob: Blob;
     if (format === 'glb') blob = await exportSceneToGLB(root);
     else if (format === 'obj') blob = exportSceneToOBJ(root);
     else if (format === 'stl') blob = exportSceneToSTL(root);
+    else if (format === 'fbx') blob = exportSceneToFBX(root);
     else blob = await captureCanvasPNG(this.engine.getCanvas());
-    return saveAndShareBlob(blob, `studio_3d_export.${format}`, false);
+    const filename = buildExportFilename('studio_3d_model', format);
+    return saveAndShareBlob(blob, filename, false);
   }
 
   async saveProjectLocal(name = 'StudioProject'): Promise<void> {
@@ -310,7 +466,8 @@ export class SceneController {
       exposure: this.exposure,
       entities,
     });
-    return saveAndShareBlob(blob, `${name}.s3d`, true);
+    const filename = buildExportFilename(name, 's3d');
+    return saveAndShareBlob(blob, filename, true);
   }
 
   async importS3D(file: File): Promise<number> {

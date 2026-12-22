@@ -1,0 +1,37 @@
+:root {
+  /* Color tokens */
+  --bg-canvas: #0b0f17;
+  --surface-elevated: rgba(15, 23, 42, 0.94);
+  --surface-panel: rgba(15, 23, 42, 0.97);
+  --surface-control: rgba(255, 255, 255, 0.08);
+  --surface-control-hover: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --brand-primary: #e11d48;
+  --brand-primary-strong: #be123c;
+  --status-info-bg: rgba(6, 182, 212, 0.16);
+  --status-info-border: rgba(34, 211, 238, 0.5);
+  --status-info-text: #cffafe;
+  --status-ok-bg: rgba(16, 185, 129, 0.14);
+  --status-ok-border: rgba(52, 211, 153, 0.45);
+  --status-danger-bg: rgba(244, 63, 94, 0.14);
+  --status-danger-border: rgba(248, 113, 113, 0.45);
+  --status-danger-text: #fecaca;
+
+  /* Spacing scale */
+  --sp-4: 4px;
+  --sp-8: 8px;
+  --sp-12: 12px;
+  --sp-16: 16px;
+
+  /* Radii */
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  /* Touch accessibility */
+  --touch-min: 44px;
+}

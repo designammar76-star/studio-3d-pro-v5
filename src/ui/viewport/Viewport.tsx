@@ -11,11 +11,17 @@ export function Viewport() {
     if (!canvas) return;
 
     let engine: StudioEngine | null = null;
+    let statsTimer: number | null = null;
     try {
       engine = new StudioEngine(canvas, {
         onSelect: (id) => useEditorStore.getState().selectEntity(id),
         onTransformCommit: (id, before, after) =>
           sceneController.commitTransform(id, before, after),
+        onMeasureUpdate: (res, hasStart) => {
+          const st = useEditorStore.getState();
+          st.setMeasureResult(res);
+          st.setMeasureHasStart(hasStart);
+        },
         onContextLost: () =>
           useEditorStore.getState().setContextStatus('lost', 'تم فقدان سياق WebGL مؤقتاً'),
         onContextRestored: () =>
@@ -23,6 +29,12 @@ export function Viewport() {
       });
       sceneController.attachEngine(engine);
       useEditorStore.getState().setContextStatus('active', null);
+
+      statsTimer = window.setInterval(() => {
+        if (engine && useEditorStore.getState().showStats) {
+          useEditorStore.getState().setRenderStats(engine.getStats());
+        }
+      }, 600);
     } catch (err) {
       useEditorStore
         .getState()
@@ -30,6 +42,7 @@ export function Viewport() {
     }
 
     return () => {
+      if (statsTimer !== null) window.clearInterval(statsTimer);
       sceneController.attachEngine(null);
       engine?.dispose();
     };

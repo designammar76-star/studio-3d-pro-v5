@@ -1,6 +1,6 @@
 export type Vec3 = [number, number, number];
 
-export type TemplateCategory = 'geo' | 'street' | 'urban';
+export type TemplateCategory = 'geo' | 'street' | 'urban' | 'imported';
 
 export type TemplateId =
   | 'cube'
@@ -17,7 +17,22 @@ export type TemplateId =
   | 'urban.sidewalk'
   | 'urban.coneBarrier'
   | 'urban.tree'
-  | 'urban.building';
+  | 'urban.building'
+  | 'imported.mesh';
+
+export type MaterialPresetId =
+  | 'none'
+  | 'asphalt'
+  | 'tileLight'
+  | 'grass'
+  | 'carbon'
+  | 'brushed'
+  | 'marbleWhite'
+  | 'woodOak'
+  | 'waterFlow'
+  | 'glass';
+
+export type UVMode = 'tile' | 'fit';
 
 export interface TransformData {
   position: Vec3;
@@ -31,6 +46,9 @@ export interface SceneEntity {
   category: TemplateCategory;
   templateId: TemplateId;
   color: string;
+  materialPreset?: MaterialPresetId;
+  uvMode?: UVMode;
+  uvRepeat?: number;
   visible: boolean;
   transform: TransformData;
 }
