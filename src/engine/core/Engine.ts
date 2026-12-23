@@ -15,6 +15,19 @@ import {
   type SnapGuide,
 } from '../../domain/geometry/SnapMath';
 import type { CameraPreset, LightingPreset } from '../../domain/lighting/presets';
+import {
+  VEHICLE_SPECS,
+  createVehicleState,
+  speedToKmh,
+  stepVehiclePhysics,
+  type VehicleState,
+  type VehicleType,
+} from '../../domain/physics/VehiclePhysics';
+import {
+  createDefaultWalkState,
+  stepWalkPhysics,
+  type WalkState,
+} from '../../domain/physics/WalkPhysics';
 import type {
   MaterialPresetId,
   SceneEntity,
@@ -22,15 +35,20 @@ import type {
   UVMode,
   Vec3,
 } from '../../domain/scene/types';
-import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { buildTemplateObject } from '../adapters/TemplateFactory';
+import { buildVehicleRig, type VehicleRig } from '../adapters/VehicleFactory';
+import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
+
+export type EngineViewMode = '2d' | '3d' | 'fpv';
+export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
 
 export interface EngineCallbacks {
   onSelect?: (entityId: string | null, additive: boolean) => void;
   onSubPartSelect?: (entityId: string, partLabel: string) => void;
   onTransformCommit?: (entityId: string, before: TransformData, after: TransformData) => void;
   onMeasureUpdate?: (result: MeasureResult | null, hasStart: boolean) => void;
+  onVehicleSpeed?: (kmh: number) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
 }
@@ -58,10 +76,11 @@ export interface ExtractedPart {
 type HandleFace = '+x' | '-x' | '+y' | '-y' | '+z' | '-z';
 
 interface EdgeHandleDragState {
+  kind: 'face' | 'corner';
   entityId: string;
-  face: HandleFace;
   axisIndex: 0 | 1 | 2;
   sign: 1 | -1;
+  cornerSigns: [1 | -1, 1 | -1, 1 | -1];
   plane: THREE.Plane;
   startPoint: THREE.Vector3;
   startBox: THREE.Box3;
@@ -77,6 +96,11 @@ const HANDLE_FACES: Array<{ face: HandleFace; axis: 0 | 1 | 2; sign: 1 | -1 }> =
   { face: '-y', axis: 1, sign: -1 },
   { face: '+z', axis: 2, sign: 1 },
   { face: '-z', axis: 2, sign: -1 },
+];
+
+const CORNER_SIGNS: Array<[1 | -1, 1 | -1, 1 | -1]> = [
+  [-1, -1, -1], [1, -1, -1], [-1, 1, -1], [1, 1, -1],
+  [-1, -1, 1], [1, -1, 1], [-1, 1, 1], [1, 1, 1],
 ];
 
 /**
@@ -97,13 +121,20 @@ export class StudioEngine {
   private guideGroup = new THREE.Group();
   private selectionGroup = new THREE.Group();
   private handleGroup = new THREE.Group();
+  private weatherGroup = new THREE.Group();
+  private vehicleGroup = new THREE.Group();
+
   private camera: THREE.PerspectiveCamera;
+  private orthoCamera: THREE.OrthographicCamera;
   private orbit: OrbitControls | null = null;
   private transformGizmo: TransformControls | null = null;
 
   private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private rimLight: THREE.DirectionalLight;
+  private sunDisc: THREE.Mesh;
+  private cloudGroup = new THREE.Group();
+  private rainPoints: THREE.Points | null = null;
 
   private gridHelper: THREE.GridHelper;
   private axesHelper: THREE.AxesHelper;
@@ -123,12 +154,39 @@ export class StudioEngine {
   private partMaterialMode = false;
   private dragStartTransform: TransformData | null = null;
 
-  // Edge-anchored scale handles
+  // View modes & live environment
+  private viewMode: EngineViewMode = '3d';
+  private weather: EngineWeatherMode = 'sunny';
+  private timeOfDay = 13.5;
+  private blueprintOverrides = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private blueprintMat: THREE.MeshBasicMaterial;
+  private groundMesh: THREE.Mesh;
+
+  // First-person walk physics & look
+  private walkState: WalkState = createDefaultWalkState(0, 7);
+  private fpvYaw = 0;
+  private fpvPitch = -0.05;
+  private walkInput = { forward: 0, strafe: 0, jump: false };
+  private isFpvLooking = false;
+  private lastLookX = 0;
+  private lastLookY = 0;
+
+  // Vehicles
+  private activeVehicleType: VehicleType | null = null;
+  private vehicleRig: VehicleRig | null = null;
+  private vehicleState: VehicleState | null = null;
+  private vehicleInput = { throttle: 0, steer: 0 };
+  private lastReportedKmh = -1;
+
+  // Edge & Corner scale handles
   private handleMeshes: THREE.Mesh[] = [];
+  private cornerMeshes: THREE.Mesh[] = [];
   private handleGeo: THREE.BoxGeometry;
+  private cornerGeo: THREE.SphereGeometry;
   private handleMatX: THREE.MeshBasicMaterial;
   private handleMatY: THREE.MeshBasicMaterial;
   private handleMatZ: THREE.MeshBasicMaterial;
+  private cornerMat: THREE.MeshBasicMaterial;
   private edgeDrag: EdgeHandleDragState | null = null;
 
   // Measurement tool
@@ -139,6 +197,7 @@ export class StudioEngine {
   private measureLineMat: THREE.LineBasicMaterial;
   private guideLineMat: THREE.LineBasicMaterial;
 
+  private lastFrameMs = performance.now();
   private rafId: number | null = null;
   private disposed = false;
   private contextLost = false;
@@ -166,24 +225,49 @@ export class StudioEngine {
     this.guideGroup.name = 'StudioSnapGuides';
     this.selectionGroup.name = 'StudioSelectionBoxes';
     this.handleGroup.name = 'StudioScaleHandles';
+    this.weatherGroup.name = 'StudioWeather';
+    this.vehicleGroup.name = 'StudioVehicles';
     this.scene.add(
       this.contentRoot,
       this.measureGroup,
       this.guideGroup,
       this.selectionGroup,
-      this.handleGroup
+      this.handleGroup,
+      this.weatherGroup,
+      this.vehicleGroup
     );
 
     const w = Math.max(1, canvas.clientWidth || window.innerWidth);
     const h = Math.max(1, canvas.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(50, w / h, 0.05, 300);
+    this.camera = new THREE.PerspectiveCamera(55, w / h, 0.05, 400);
     this.camera.position.set(6.5, 5.2, 7.2);
 
-    this.gridHelper = new THREE.GridHelper(32, 64, 0x3b4252, 0x1e2430);
-    this.scene.add(this.gridHelper);
+    const aspect = w / h;
+    const frustum = 18;
+    this.orthoCamera = new THREE.OrthographicCamera(
+      (-frustum * aspect) / 2,
+      (frustum * aspect) / 2,
+      frustum / 2,
+      -frustum / 2,
+      0.1,
+      200
+    );
+    this.orthoCamera.position.set(0, 40, 0.001);
+    this.orthoCamera.lookAt(0, 0, 0);
 
+    this.gridHelper = new THREE.GridHelper(60, 60, 0x3b4252, 0x1e2430);
+    this.scene.add(this.gridHelper);
     this.axesHelper = new THREE.AxesHelper(2.4);
     this.scene.add(this.axesHelper);
+
+    this.groundMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(160, 160),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.95, metalness: 0.0 })
+    );
+    this.groundMesh.rotation.x = -Math.PI / 2;
+    this.groundMesh.position.y = -0.015;
+    this.groundMesh.visible = false;
+    this.scene.add(this.groundMesh);
 
     this.hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 0.8);
     this.keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
@@ -192,16 +276,33 @@ export class StudioEngine {
     this.rimLight.position.set(-7, 5, -8);
     this.scene.add(this.hemiLight, this.keyLight, this.rimLight);
 
+    // Sun & Clouds
+    this.sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(2.2, 20, 20),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    this.weatherGroup.add(this.sunDisc, this.cloudGroup);
+    this.initClouds();
+    this.initRain();
+    this.weatherGroup.visible = false;
+
+    this.blueprintMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+    });
+
     this.measureMarkerGeo = new THREE.SphereGeometry(0.11, 14, 14);
     this.measureMarkerMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, depthTest: false });
     this.measureLineMat = new THREE.LineBasicMaterial({ color: 0x22d3ee, depthTest: false });
     this.guideLineMat = new THREE.LineBasicMaterial({ color: 0x10b981, depthTest: false });
 
     this.handleGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    this.cornerGeo = new THREE.SphereGeometry(0.15, 14, 14);
     this.handleMatX = new THREE.MeshBasicMaterial({ color: 0xf43f5e, depthTest: false });
     this.handleMatY = new THREE.MeshBasicMaterial({ color: 0x22c55e, depthTest: false });
     this.handleMatZ = new THREE.MeshBasicMaterial({ color: 0x38bdf8, depthTest: false });
-    this.initEdgeHandles();
+    this.cornerMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false });
+    this.initScaleHandles();
 
     this.initRenderer();
     this.bindEvents();
@@ -209,7 +310,53 @@ export class StudioEngine {
     this.startLoop();
   }
 
-  private initEdgeHandles(): void {
+  private initClouds(): void {
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.85,
+    });
+    for (let i = 0; i < 10; i++) {
+      const c = new THREE.Group();
+      const puffs = 3;
+      for (let p = 0; p < puffs; p++) {
+        const m = new THREE.Mesh(
+          new THREE.SphereGeometry(2.4 + Math.random() * 1.6, 10, 10),
+          cloudMat
+        );
+        m.position.set((p - 1) * 2.5, Math.random() * 0.6, Math.random() * 1.4);
+        m.scale.set(1.4, 0.55, 1.0);
+        c.add(m);
+      }
+      c.position.set((i - 5) * 14, 24 + (i % 3) * 3, (Math.random() - 0.5) * 70);
+      this.cloudGroup.add(c);
+    }
+  }
+
+  private initRain(): void {
+    const count = 900;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 44;
+      positions[i * 3 + 1] = Math.random() * 24;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 44;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xbae6fd,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.72,
+    });
+    this.rainPoints = new THREE.Points(geo, mat);
+    this.rainPoints.visible = false;
+    this.weatherGroup.add(this.rainPoints);
+  }
+
+  private initScaleHandles(): void {
     for (const def of HANDLE_FACES) {
       const mat =
         def.axis === 0 ? this.handleMatX : def.axis === 1 ? this.handleMatY : this.handleMatZ;
@@ -220,6 +367,15 @@ export class StudioEngine {
       this.handleMeshes.push(mesh);
       this.handleGroup.add(mesh);
     }
+    CORNER_SIGNS.forEach((signs, idx) => {
+      const mesh = new THREE.Mesh(this.cornerGeo, this.cornerMat);
+      mesh.renderOrder = 1001;
+      mesh.userData.cornerIndex = idx;
+      mesh.userData.cornerSigns = signs;
+      mesh.visible = false;
+      this.cornerMeshes.push(mesh);
+      this.handleGroup.add(mesh);
+    });
     this.handleGroup.visible = false;
   }
 
@@ -255,7 +411,7 @@ export class StudioEngine {
     this.transformGizmo = new TransformControls(this.camera, this.canvas);
     this.transformGizmo.addEventListener('dragging-changed', (ev) => {
       const isDragging = Boolean((ev as { value?: boolean }).value);
-      if (this.orbit) this.orbit.enabled = !isDragging;
+      if (this.orbit && this.viewMode === '3d') this.orbit.enabled = !isDragging;
       if (isDragging && this.selectedId) {
         const obj = this.objects.get(this.selectedId);
         if (obj) this.dragStartTransform = this.readTransform(obj);
@@ -292,6 +448,17 @@ export class StudioEngine {
       min: [box.min.x, box.min.y, box.min.z],
       max: [box.max.x, box.max.y, box.max.z],
     };
+  }
+
+  private getColliders(): AABB[] {
+    const boxes: AABB[] = [];
+    for (const obj of this.objects.values()) {
+      if (!obj.visible) continue;
+      obj.updateMatrixWorld(true);
+      const b = this.getObjectAABB(obj);
+      if (b) boxes.push(b);
+    }
+    return boxes;
   }
 
   private applyGroundClampToObject(obj: THREE.Object3D): void {
@@ -348,6 +515,187 @@ export class StudioEngine {
     }
   }
 
+  private applyBlueprintMode(enabled: boolean): void {
+    if (enabled) {
+      this.contentRoot.traverse((child) => {
+        if (child instanceof THREE.Mesh && !this.blueprintOverrides.has(child)) {
+          this.blueprintOverrides.set(child, child.material);
+          child.material = this.blueprintMat;
+        }
+      });
+      this.scene.background = new THREE.Color('#071a33');
+    } else {
+      for (const [mesh, originalMat] of this.blueprintOverrides.entries()) {
+        mesh.material = originalMat;
+      }
+      this.blueprintOverrides.clear();
+      this.applyEnvironmentVisuals();
+    }
+  }
+
+  private applyEnvironmentVisuals(): void {
+    if (this.viewMode === '2d') return;
+    if (this.viewMode !== 'fpv') {
+      this.weatherGroup.visible = false;
+      this.groundMesh.visible = false;
+      this.scene.fog = null;
+      this.scene.background = new THREE.Color('#0b0f17');
+      return;
+    }
+
+    this.weatherGroup.visible = true;
+    this.groundMesh.visible = true;
+
+    // Sun angle from timeOfDay (0..24)
+    const angle = ((this.timeOfDay - 6) / 12) * Math.PI;
+    const sunY = Math.sin(angle) * 48;
+    const sunX = Math.cos(angle) * 48;
+    this.sunDisc.position.set(sunX, Math.max(-10, sunY), -32);
+    this.sunDisc.visible = sunY > -2 && this.weather === 'sunny';
+    this.keyLight.position.set(sunX, Math.max(6, sunY), -20);
+
+    const isDay = sunY > 2;
+    const isTwilight = sunY <= 6 && sunY > -4;
+
+    if (this.weather === 'rainy') {
+      this.scene.background = new THREE.Color(isDay ? '#334155' : '#0f172a');
+      this.scene.fog = new THREE.FogExp2(isDay ? 0x334155 : 0x0f172a, 0.018);
+      this.keyLight.intensity = isDay ? 0.65 : 0.25;
+      this.hemiLight.intensity = isDay ? 0.6 : 0.3;
+      this.cloudGroup.visible = true;
+      if (this.rainPoints) this.rainPoints.visible = true;
+    } else if (this.weather === 'cloudy') {
+      this.scene.background = new THREE.Color(isDay ? '#64748b' : '#1e293b');
+      this.scene.fog = new THREE.FogExp2(isDay ? 0x64748b : 0x1e293b, 0.009);
+      this.keyLight.intensity = isDay ? 0.85 : 0.3;
+      this.hemiLight.intensity = isDay ? 0.8 : 0.35;
+      this.cloudGroup.visible = true;
+      if (this.rainPoints) this.rainPoints.visible = false;
+    } else {
+      const skyHex = isTwilight ? '#fb923c' : isDay ? '#60a5fa' : '#0b1020';
+      this.scene.background = new THREE.Color(skyHex);
+      this.scene.fog = new THREE.FogExp2(skyHex, 0.004);
+      this.keyLight.color.set(isTwilight ? '#fed7aa' : isDay ? '#fffbeb' : '#93c5fd');
+      this.keyLight.intensity = isDay ? 1.55 : 0.45;
+      this.hemiLight.intensity = isDay ? 0.95 : 0.35;
+      this.cloudGroup.visible = true;
+      if (this.rainPoints) this.rainPoints.visible = false;
+    }
+  }
+
+  setViewMode(mode: EngineViewMode): void {
+    const prev = this.viewMode;
+    this.viewMode = mode;
+
+    if (prev === '2d' && mode !== '2d') this.applyBlueprintMode(false);
+    if (mode !== 'fpv') this.exitVehicle();
+
+    if (mode === '2d') {
+      if (this.orbit) this.orbit.enabled = false;
+      this.transformGizmo?.detach();
+      this.applyBlueprintMode(true);
+    } else if (mode === '3d') {
+      if (this.orbit) this.orbit.enabled = true;
+      this.camera.position.set(6.5, 5.2, 7.2);
+      if (this.orbit) {
+        this.orbit.target.set(0, 0.5, 0);
+        this.orbit.update();
+      }
+      this.applyEnvironmentVisuals();
+      this.syncGizmoAttachment();
+    } else {
+      if (this.orbit) this.orbit.enabled = false;
+      this.transformGizmo?.detach();
+      this.walkState = createDefaultWalkState(0, 8);
+      this.fpvYaw = 0;
+      this.fpvPitch = -0.05;
+      this.applyEnvironmentVisuals();
+    }
+    this.refreshSelectionVisuals();
+  }
+
+  setWeather(weather: EngineWeatherMode): void {
+    this.weather = weather;
+    this.applyEnvironmentVisuals();
+  }
+
+  setTimeOfDay(hour: number): void {
+    this.timeOfDay = ((hour % 24) + 24) % 24;
+    this.applyEnvironmentVisuals();
+  }
+
+  setWalkInput(forward: number, strafe: number, jump = false): void {
+    this.walkInput.forward = forward;
+    this.walkInput.strafe = strafe;
+    if (jump) this.walkInput.jump = true;
+  }
+
+  spawnAndEnterVehicle(type: VehicleType): void {
+    if (this.viewMode !== 'fpv') {
+      this.setViewMode('fpv');
+    }
+    this.exitVehicle();
+    const rig = buildVehicleRig(type);
+    const startX = this.walkState.position[0];
+    const startZ = this.walkState.position[2];
+    const state = createVehicleState(type, startX, startZ);
+    state.heading = this.fpvYaw;
+    rig.root.position.set(startX, 0, startZ);
+    rig.root.rotation.y = state.heading;
+    this.vehicleGroup.add(rig.root);
+    this.vehicleRig = rig;
+    this.vehicleState = state;
+    this.activeVehicleType = type;
+    this.vehicleInput = { throttle: 0, steer: 0 };
+  }
+
+  exitVehicle(): void {
+    if (this.vehicleRig) {
+      if (this.vehicleState) {
+        this.walkState.position = [
+          this.vehicleState.position[0] + 1.8,
+          0,
+          this.vehicleState.position[2],
+        ];
+        this.fpvYaw = this.vehicleState.heading;
+      }
+      this.vehicleGroup.remove(this.vehicleRig.root);
+      this.vehicleRig.root.traverse((c) => {
+        if (c instanceof THREE.Mesh) {
+          c.geometry.dispose();
+          if (Array.isArray(c.material)) c.material.forEach((m) => m.dispose());
+          else c.material.dispose();
+        }
+      });
+    }
+    this.vehicleRig = null;
+    this.vehicleState = null;
+    this.activeVehicleType = null;
+    this.vehicleInput = { throttle: 0, steer: 0 };
+    if (this.lastReportedKmh !== 0) {
+      this.lastReportedKmh = 0;
+      this.callbacks.onVehicleSpeed?.(0);
+    }
+  }
+
+  setVehicleControl(throttle: number, steer: number): void {
+    this.vehicleInput.throttle = throttle;
+    this.vehicleInput.steer = steer;
+  }
+
+  setUniformScale(id: string, factor: number): TransformData | null {
+    const obj = this.objects.get(id);
+    if (!obj) return null;
+    const f = Math.max(0.1, Math.min(5.0, factor));
+    obj.scale.set(f, f, f);
+    obj.updateMatrixWorld(true);
+    if (this.magnetEnabled) {
+      this.applyGroundClampToObject(obj);
+    }
+    this.refreshSelectionVisuals();
+    return this.readTransform(obj);
+  }
+
   private refreshSelectionVisuals(): void {
     while (this.selectionGroup.children.length > 0) {
       const child = this.selectionGroup.children[0];
@@ -360,26 +708,29 @@ export class StudioEngine {
       }
     }
 
-    for (const id of this.selectedIds) {
-      const obj = this.objects.get(id);
-      if (!obj || !obj.visible) continue;
-      const color = id === this.selectedId ? 0xf43f5e : 0x22d3ee;
-      const helper = new THREE.BoxHelper(obj, color);
-      helper.renderOrder = 995;
-      this.selectionGroup.add(helper);
+    if (this.viewMode !== 'fpv') {
+      for (const id of this.selectedIds) {
+        const obj = this.objects.get(id);
+        if (!obj || !obj.visible) continue;
+        const color = id === this.selectedId ? 0xf43f5e : 0x22d3ee;
+        const helper = new THREE.BoxHelper(obj, color);
+        helper.renderOrder = 995;
+        this.selectionGroup.add(helper);
+      }
+
+      if (this.partMaterialMode && this.selectedSubMesh && this.selectedSubMesh.visible) {
+        const subHelper = new THREE.BoxHelper(this.selectedSubMesh, 0xf59e0b);
+        subHelper.renderOrder = 996;
+        this.selectionGroup.add(subHelper);
+      }
     }
 
-    if (this.partMaterialMode && this.selectedSubMesh && this.selectedSubMesh.visible) {
-      const subHelper = new THREE.BoxHelper(this.selectedSubMesh, 0xf59e0b);
-      subHelper.renderOrder = 996;
-      this.selectionGroup.add(subHelper);
-    }
-
-    this.refreshEdgeHandles();
+    this.refreshScaleHandles();
   }
 
-  private refreshEdgeHandles(): void {
+  private refreshScaleHandles(): void {
     const showHandles =
+      this.viewMode === '3d' &&
       this.transformMode === 'scale' &&
       !this.measureMode &&
       !this.partMaterialMode &&
@@ -387,6 +738,7 @@ export class StudioEngine {
     if (!showHandles || !this.selectedId) {
       this.handleGroup.visible = false;
       this.handleMeshes.forEach((m) => (m.visible = false));
+      this.cornerMeshes.forEach((m) => (m.visible = false));
       return;
     }
 
@@ -417,6 +769,16 @@ export class StudioEngine {
       else if (def.face === '-y') mesh.position.y = box.min.y;
       else if (def.face === '+z') mesh.position.z = box.max.z;
       else if (def.face === '-z') mesh.position.z = box.min.z;
+    });
+
+    CORNER_SIGNS.forEach((signs, idx) => {
+      const mesh = this.cornerMeshes[idx];
+      mesh.visible = true;
+      mesh.position.set(
+        signs[0] === 1 ? box.max.x : box.min.x,
+        signs[1] === 1 ? box.max.y : box.min.y,
+        signs[2] === 1 ? box.max.z : box.min.z
+      );
     });
   }
 
@@ -464,9 +826,17 @@ export class StudioEngine {
     this.callbacks.onContextRestored?.();
   }
 
+  private setPointerNDC(rect: DOMRect, e: PointerEvent): void {
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
   private handleMeasurePick(rect: DOMRect, e: PointerEvent): void {
     this.setPointerNDC(rect, e);
-    this.raycaster.setFromCamera(this.pointer, this.camera);
+    this.raycaster.setFromCamera(
+      this.pointer,
+      this.viewMode === '2d' ? this.orthoCamera : this.camera
+    );
 
     const candidates = Array.from(this.objects.values()).filter((o) => o.visible);
     const hits = this.raycaster.intersectObjects(candidates, true);
@@ -509,22 +879,16 @@ export class StudioEngine {
     this.callbacks.onMeasureUpdate?.(result, false);
   }
 
-  private setPointerNDC(rect: DOMRect, e: PointerEvent): void {
-    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-  }
-
-  private tryStartEdgeHandleDrag(rect: DOMRect, e: PointerEvent): boolean {
+  private tryStartScaleHandleDrag(rect: DOMRect, e: PointerEvent): boolean {
     if (!this.handleGroup.visible || !this.selectedId) return false;
     this.setPointerNDC(rect, e);
     this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.handleMeshes.filter((m) => m.visible), false);
+
+    const allHandles = [...this.cornerMeshes, ...this.handleMeshes].filter((m) => m.visible);
+    const hits = this.raycaster.intersectObjects(allHandles, false);
     if (hits.length === 0) return false;
 
-    const face = hits[0].object.userData.handleFace as HandleFace | undefined;
-    if (!face) return false;
-    const def = HANDLE_FACES.find((f) => f.face === face);
-    if (!def) return false;
+    const hitObj = hits[0].object;
     const obj = this.objects.get(this.selectedId);
     if (!obj) return false;
 
@@ -534,6 +898,32 @@ export class StudioEngine {
 
     const camDir = new THREE.Vector3();
     this.camera.getWorldDirection(camDir);
+    const startPoint = hitObj.position.clone();
+
+    if (hitObj.userData.cornerSigns) {
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir.clone().negate(), startPoint);
+      this.edgeDrag = {
+        kind: 'corner',
+        entityId: this.selectedId,
+        axisIndex: 0,
+        sign: 1,
+        cornerSigns: hitObj.userData.cornerSigns as [1 | -1, 1 | -1, 1 | -1],
+        plane,
+        startPoint,
+        startBox,
+        startTransform: this.readTransform(obj),
+        startObjPos: obj.position.clone(),
+        startObjScale: obj.scale.clone(),
+      };
+      if (this.orbit) this.orbit.enabled = false;
+      return true;
+    }
+
+    const face = hitObj.userData.handleFace as HandleFace | undefined;
+    if (!face) return false;
+    const def = HANDLE_FACES.find((f) => f.face === face);
+    if (!def) return false;
+
     const axisVec = new THREE.Vector3(
       def.axis === 0 ? 1 : 0,
       def.axis === 1 ? 1 : 0,
@@ -542,14 +932,13 @@ export class StudioEngine {
     const normal = new THREE.Vector3().crossVectors(axisVec, camDir).cross(axisVec).normalize();
     if (normal.lengthSq() < 0.001) normal.copy(camDir).negate();
 
-    const startPoint = hits[0].object.position.clone();
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, startPoint);
-
     this.edgeDrag = {
+      kind: 'face',
       entityId: this.selectedId,
-      face,
       axisIndex: def.axis,
       sign: def.sign,
+      cornerSigns: [1, 1, 1],
       plane,
       startPoint,
       startBox,
@@ -563,6 +952,13 @@ export class StudioEngine {
 
   private onPointerDown(e: PointerEvent): void {
     if (this.contextLost || this.disposed || this.transformGizmo?.dragging) return;
+    if (this.viewMode === 'fpv' && !this.activeVehicleType) {
+      this.isFpvLooking = true;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      return;
+    }
+
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
 
@@ -571,10 +967,13 @@ export class StudioEngine {
       return;
     }
 
-    if (this.tryStartEdgeHandleDrag(rect, e)) return;
+    if (this.tryStartScaleHandleDrag(rect, e)) return;
 
     this.setPointerNDC(rect, e);
-    this.raycaster.setFromCamera(this.pointer, this.camera);
+    this.raycaster.setFromCamera(
+      this.pointer,
+      this.viewMode === '2d' ? this.orthoCamera : this.camera
+    );
     const candidates = Array.from(this.objects.values()).filter((o) => o.visible);
     const hits = this.raycaster.intersectObjects(candidates, true);
 
@@ -598,6 +997,16 @@ export class StudioEngine {
   }
 
   private onPointerMove(e: PointerEvent): void {
+    if (this.isFpvLooking && this.viewMode === 'fpv') {
+      const dx = e.clientX - this.lastLookX;
+      const dy = e.clientY - this.lastLookY;
+      this.lastLookX = e.clientX;
+      this.lastLookY = e.clientY;
+      this.fpvYaw -= dx * 0.005;
+      this.fpvPitch = Math.max(-1.2, Math.min(1.2, this.fpvPitch - dy * 0.005));
+      return;
+    }
+
     if (!this.edgeDrag || this.disposed) return;
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -609,6 +1018,26 @@ export class StudioEngine {
     const obj = this.objects.get(this.edgeDrag.entityId);
     if (!obj) return;
 
+    if (this.edgeDrag.kind === 'corner') {
+      // Uniform scaling anchored at the opposite corner
+      const s = this.edgeDrag.cornerSigns;
+      const opp = new THREE.Vector3(
+        s[0] === 1 ? this.edgeDrag.startBox.min.x : this.edgeDrag.startBox.max.x,
+        s[1] === 1 ? this.edgeDrag.startBox.min.y : this.edgeDrag.startBox.max.y,
+        s[2] === 1 ? this.edgeDrag.startBox.min.z : this.edgeDrag.startBox.max.z
+      );
+      const d0 = this.edgeDrag.startPoint.distanceTo(opp);
+      const d1 = this.planeHit.distanceTo(opp);
+      const ratio = d0 > 1e-4 ? Math.max(0.08, Math.min(6, d1 / d0)) : 1;
+      obj.scale.copy(this.edgeDrag.startObjScale).multiplyScalar(ratio);
+      const offset = this.edgeDrag.startObjPos.clone().sub(opp);
+      obj.position.copy(opp).add(offset.multiplyScalar(ratio));
+      obj.updateMatrixWorld(true);
+      if (this.magnetEnabled) this.applyGroundClampToObject(obj);
+      this.refreshSelectionVisuals();
+      return;
+    }
+
     const axis = this.edgeDrag.axisIndex;
     const deltaAxis =
       (this.planeHit.getComponent(axis) - this.edgeDrag.startPoint.getComponent(axis)) *
@@ -619,7 +1048,6 @@ export class StudioEngine {
     const targetSize = Math.max(0.05, startSize + deltaAxis);
     const ratio = startSize > 1e-5 ? targetSize / startSize : 1;
 
-    // Anchor the opposite edge in world space
     const anchorPos =
       this.edgeDrag.sign === 1
         ? this.edgeDrag.startBox.min.getComponent(axis)
@@ -627,22 +1055,20 @@ export class StudioEngine {
     const newScaleAxis = Math.max(0.02, this.edgeDrag.startObjScale.getComponent(axis) * ratio);
     obj.scale.setComponent(axis, newScaleAxis);
 
-    const startCenterOffset =
-      this.edgeDrag.startObjPos.getComponent(axis) - anchorPos;
+    const startCenterOffset = this.edgeDrag.startObjPos.getComponent(axis) - anchorPos;
     obj.position.setComponent(axis, anchorPos + startCenterOffset * ratio);
     obj.updateMatrixWorld(true);
 
-    if (this.magnetEnabled) {
-      this.applyGroundClampToObject(obj);
-    }
+    if (this.magnetEnabled) this.applyGroundClampToObject(obj);
     this.refreshSelectionVisuals();
   }
 
   private onPointerUp(): void {
+    this.isFpvLooking = false;
     if (!this.edgeDrag) return;
     const drag = this.edgeDrag;
     this.edgeDrag = null;
-    if (this.orbit) this.orbit.enabled = true;
+    if (this.orbit && this.viewMode === '3d') this.orbit.enabled = true;
     const obj = this.objects.get(drag.entityId);
     if (obj) {
       const after = this.readTransform(obj);
@@ -705,9 +1131,7 @@ export class StudioEngine {
     );
     obj.scale.setComponent(idx, nextScale);
     obj.updateMatrixWorld(true);
-    if (this.magnetEnabled) {
-      this.applyGroundClampToObject(obj);
-    }
+    if (this.magnetEnabled) this.applyGroundClampToObject(obj);
     this.refreshSelectionVisuals();
     return this.readTransform(obj);
   }
@@ -843,6 +1267,7 @@ export class StudioEngine {
     obj.traverse((child) => {
       if (child instanceof THREE.Mesh) {
         if (this.selectedSubMesh === child) this.selectedSubMesh = null;
+        this.blueprintOverrides.delete(child);
         this.registry.release(child.geometry);
         if (Array.isArray(child.material)) child.material.forEach((m) => this.registry.release(m));
         else this.registry.release(child.material);
@@ -1031,8 +1456,8 @@ export class StudioEngine {
   }
 
   private syncGizmoAttachment(): void {
-    // Use edge-anchored handles in scale mode, center gizmo for translate/rotate
     if (
+      this.viewMode !== '3d' ||
       !this.selectedId ||
       this.measureMode ||
       this.partMaterialMode ||
@@ -1073,7 +1498,9 @@ export class StudioEngine {
     this.hemiLight.intensity = preset.hemiIntensity;
     this.rimLight.color.set(preset.rimColor);
     this.rimLight.intensity = preset.rimIntensity;
-    this.scene.background = new THREE.Color(preset.background);
+    if (this.viewMode === '3d') {
+      this.scene.background = new THREE.Color(preset.background);
+    }
     if (this.renderer) this.renderer.toneMappingExposure = preset.exposure;
   }
 
@@ -1120,22 +1547,97 @@ export class StudioEngine {
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
+
+    const frustum = 18;
+    this.orthoCamera.left = (-frustum * aspect) / 2;
+    this.orthoCamera.right = (frustum * aspect) / 2;
+    this.orthoCamera.top = frustum / 2;
+    this.orthoCamera.bottom = -frustum / 2;
+    this.orthoCamera.updateProjectionMatrix();
   }
 
   startLoop(): void {
     if (this.rafId !== null || this.disposed || this.contextLost) return;
-    const tick = () => {
+    this.lastFrameMs = performance.now();
+    const tick = (now: number) => {
       if (this.disposed || this.contextLost) {
         this.rafId = null;
         return;
       }
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+      this.lastFrameMs = now;
+
       for (const tex of this.animatedTextures) {
         tex.offset.y = (tex.offset.y + 0.006) % 1;
       }
-      this.orbit?.update();
-      this.renderer?.render(this.scene, this.camera);
+
+      if (this.viewMode === 'fpv') {
+        // Animate clouds & rain
+        this.cloudGroup.children.forEach((c, idx) => {
+          c.position.x += (0.4 + (idx % 3) * 0.2) * dt;
+          if (c.position.x > 75) c.position.x = -75;
+        });
+        if (this.rainPoints && this.rainPoints.visible) {
+          const posAttr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+          for (let i = 0; i < posAttr.count; i++) {
+            let y = posAttr.getY(i) - 18 * dt;
+            if (y < 0) y = 24;
+            posAttr.setY(i, y);
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        const colliders = this.getColliders();
+        if (this.vehicleState && this.vehicleRig && this.activeVehicleType) {
+          this.vehicleState = stepVehiclePhysics(this.vehicleState, { ...this.vehicleInput, dt }, colliders);
+          const vs = this.vehicleState;
+          this.vehicleRig.root.position.set(vs.position[0], vs.position[1], vs.position[2]);
+          this.vehicleRig.root.rotation.y = vs.heading;
+          this.vehicleRig.wheels.forEach((w) => (w.rotation.x = -vs.wheelSpin));
+          this.vehicleRig.frontPivots.forEach((p) => (p.rotation.y = -vs.steerAngle * 0.42));
+
+          const spec = VEHICLE_SPECS[this.activeVehicleType];
+          const camBack = spec.cameraBack;
+          this.camera.position.set(
+            vs.position[0] + Math.sin(vs.heading) * camBack,
+            vs.position[1] + spec.cameraHeight,
+            vs.position[2] + Math.cos(vs.heading) * camBack
+          );
+          this.camera.lookAt(vs.position[0], vs.position[1] + 1.1, vs.position[2]);
+
+          const kmh = speedToKmh(vs.speed);
+          if (kmh !== this.lastReportedKmh) {
+            this.lastReportedKmh = kmh;
+            this.callbacks.onVehicleSpeed?.(kmh);
+          }
+        } else {
+          this.walkState = stepWalkPhysics(
+            this.walkState,
+            {
+              forward: this.walkInput.forward,
+              strafe: this.walkInput.strafe,
+              jump: this.walkInput.jump,
+              yaw: this.fpvYaw,
+              dt,
+            },
+            colliders,
+            0
+          );
+          this.walkInput.jump = false;
+          const [wx, wy, wz] = this.walkState.position;
+          this.camera.position.set(wx, wy + this.walkState.eyeHeight, wz);
+          const euler = new THREE.Euler(this.fpvPitch, this.fpvYaw, 0, 'YXZ');
+          this.camera.quaternion.setFromEuler(euler);
+        }
+      } else if (this.viewMode === '3d') {
+        this.orbit?.update();
+      }
+
+      const activeCam = this.viewMode === '2d' ? this.orthoCamera : this.camera;
+      this.renderer?.render(this.scene, activeCam);
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -1153,16 +1655,29 @@ export class StudioEngine {
     this.disposed = true;
     this.stopLoop();
     this.unbindEvents();
+    this.exitVehicle();
+    this.applyBlueprintMode(false);
+    this.blueprintMat.dispose();
     this.clearMeasureVisuals();
     this.clearSnapGuides();
     this.handleGeo.dispose();
+    this.cornerGeo.dispose();
     this.handleMatX.dispose();
     this.handleMatY.dispose();
     this.handleMatZ.dispose();
+    this.cornerMat.dispose();
     this.measureMarkerGeo.dispose();
     this.measureMarkerMat.dispose();
     this.measureLineMat.dispose();
     this.guideLineMat.dispose();
+    this.groundMesh.geometry.dispose();
+    (this.groundMesh.material as THREE.Material).dispose();
+    this.sunDisc.geometry.dispose();
+    (this.sunDisc.material as THREE.Material).dispose();
+    if (this.rainPoints) {
+      this.rainPoints.geometry.dispose();
+      (this.rainPoints.material as THREE.Material).dispose();
+    }
     this.clearEnvironmentHDR();
     this.pmrem?.dispose();
     this.transformGizmo?.detach();

@@ -31,6 +31,7 @@ export function Viewport() {
           st.setMeasureResult(res);
           st.setMeasureHasStart(hasStart);
         },
+        onVehicleSpeed: (kmh) => useEditorStore.getState().setVehicleSpeedKmh(kmh),
         onContextLost: () =>
           useEditorStore.getState().setContextStatus('lost', 'تم فقدان سياق WebGL مؤقتاً'),
         onContextRestored: () =>

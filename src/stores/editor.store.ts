@@ -1,10 +1,13 @@
 import { create } from 'zustand';
 import type { MeasureResult } from '../domain/geometry/MeasureMath';
 import type { MeasurementUnit } from '../domain/geometry/SnapMath';
+import type { VehicleType } from '../domain/physics/VehiclePhysics';
 import type { TemplateCategory } from '../domain/scene/types';
 
 export type ContextStatus = 'active' | 'lost' | 'unsupported';
 export type TransformMode = 'translate' | 'rotate' | 'scale';
+export type ViewMode = '2d' | '3d' | 'fpv';
+export type WeatherMode = 'sunny' | 'cloudy' | 'rainy';
 
 export interface RenderStats {
   drawCalls: number;
@@ -23,6 +26,11 @@ interface EditorState {
   unit: MeasurementUnit;
   magnetEnabled: boolean;
   settingsOpen: boolean;
+  viewMode: ViewMode;
+  weather: WeatherMode;
+  timeOfDay: number;
+  activeVehicle: VehicleType | null;
+  vehicleSpeedKmh: number;
   transformMode: TransformMode;
   activeCategory: TemplateCategory;
   gridVisible: boolean;
@@ -46,6 +54,11 @@ interface EditorState {
   setUnit: (unit: MeasurementUnit) => void;
   setMagnetEnabled: (enabled: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setViewMode: (mode: ViewMode) => void;
+  setWeather: (weather: WeatherMode) => void;
+  setTimeOfDay: (hour: number) => void;
+  setActiveVehicle: (vehicle: VehicleType | null) => void;
+  setVehicleSpeedKmh: (kmh: number) => void;
   setTransformMode: (mode: TransformMode) => void;
   setActiveCategory: (cat: TemplateCategory) => void;
   setGridVisible: (visible: boolean) => void;
@@ -69,6 +82,11 @@ export const useEditorStore = create<EditorState>((set) => ({
   unit: 'cm',
   magnetEnabled: true,
   settingsOpen: false,
+  viewMode: '3d',
+  weather: 'sunny',
+  timeOfDay: 13.5,
+  activeVehicle: null,
+  vehicleSpeedKmh: 0,
   transformMode: 'translate',
   activeCategory: 'geo',
   gridVisible: true,
@@ -122,6 +140,11 @@ export const useEditorStore = create<EditorState>((set) => ({
   setUnit: (unit) => set({ unit }),
   setMagnetEnabled: (magnetEnabled) => set({ magnetEnabled }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setViewMode: (viewMode) => set({ viewMode }),
+  setWeather: (weather) => set({ weather }),
+  setTimeOfDay: (timeOfDay) => set({ timeOfDay }),
+  setActiveVehicle: (activeVehicle) => set({ activeVehicle }),
+  setVehicleSpeedKmh: (vehicleSpeedKmh) => set({ vehicleSpeedKmh }),
   setTransformMode: (transformMode) => set({ transformMode }),
   setActiveCategory: (activeCategory) => set({ activeCategory }),
   setGridVisible: (gridVisible) => set({ gridVisible }),

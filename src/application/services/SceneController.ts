@@ -32,7 +32,8 @@ import {
   saveAutosave,
   unpackProjectFromS3D,
 } from '../../infrastructure/storage/ProjectStorage';
-import { useEditorStore, type TransformMode } from '../../stores/editor.store';
+import type { VehicleType } from '../../domain/physics/VehiclePhysics';
+import { useEditorStore, type TransformMode, type ViewMode, type WeatherMode } from '../../stores/editor.store';
 import { useSceneStore } from '../../stores/scene.store';
 import { HistoryStack } from '../history/HistoryStack';
 
@@ -57,6 +58,9 @@ export class SceneController {
       engine.setMagnetEnabled(ed.magnetEnabled);
       engine.setPartMaterialMode(ed.partMaterialMode);
       engine.setSelectedEntities(ed.selectedEntityIds);
+      engine.setWeather(ed.weather);
+      engine.setTimeOfDay(ed.timeOfDay);
+      engine.setViewMode(ed.viewMode);
       const preset = LIGHTING_PRESETS.find((p) => p.id === this.lightingPreset) ?? LIGHTING_PRESETS[0];
       engine.applyLightingPreset(preset);
     }
@@ -92,6 +96,52 @@ export class SceneController {
 
   setUnit(unit: MeasurementUnit): void {
     useEditorStore.getState().setUnit(unit);
+  }
+
+  setViewMode(mode: ViewMode): void {
+    useEditorStore.getState().setViewMode(mode);
+    if (mode !== 'fpv') useEditorStore.getState().setActiveVehicle(null);
+    this.engine?.setViewMode(mode);
+  }
+
+  setWeather(weather: WeatherMode): void {
+    useEditorStore.getState().setWeather(weather);
+    this.engine?.setWeather(weather);
+  }
+
+  setTimeOfDay(hour: number): void {
+    useEditorStore.getState().setTimeOfDay(hour);
+    this.engine?.setTimeOfDay(hour);
+  }
+
+  setWalkInput(forward: number, strafe: number, jump = false): void {
+    this.engine?.setWalkInput(forward, strafe, jump);
+  }
+
+  enterVehicle(type: VehicleType): void {
+    useEditorStore.getState().setViewMode('fpv');
+    useEditorStore.getState().setActiveVehicle(type);
+    this.engine?.spawnAndEnterVehicle(type);
+  }
+
+  exitVehicle(): void {
+    useEditorStore.getState().setActiveVehicle(null);
+    useEditorStore.getState().setVehicleSpeedKmh(0);
+    this.engine?.exitVehicle();
+  }
+
+  setVehicleControl(throttle: number, steer: number): void {
+    this.engine?.setVehicleControl(throttle, steer);
+  }
+
+  setSelectedUniformScale(factor: number): void {
+    const id = useEditorStore.getState().selectedEntityId;
+    if (!id || !this.engine) return;
+    const entity = useSceneStore.getState().entities[id];
+    if (!entity) return;
+    const before = cloneTransform(entity.transform);
+    const after = this.engine.setUniformScale(id, factor);
+    if (after) this.commitTransform(id, before, after);
   }
 
   setMagnetEnabled(enabled: boolean): void {

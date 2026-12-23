@@ -33,6 +33,14 @@ export function App() {
   const [modelsOpen, setModelsOpen] = useState(false);
   const [savedFiles, setSavedFiles] = useState<SavedModelFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [steerUi, setSteerUi] = useState(0);
+  const [throttleUi, setThrottleUi] = useState(0);
+
+  const updateDrive = (nextThrottle: number, nextSteer: number) => {
+    setThrottleUi(nextThrottle);
+    setSteerUi(nextSteer);
+    sceneController.setVehicleControl(nextThrottle, nextSteer);
+  };
 
   const openSavedModels = async () => {
     setModelsOpen(true);
@@ -55,6 +63,11 @@ export function App() {
   const unit = useEditorStore((s) => s.unit);
   const magnetEnabled = useEditorStore((s) => s.magnetEnabled);
   const settingsOpen = useEditorStore((s) => s.settingsOpen);
+  const viewMode = useEditorStore((s) => s.viewMode);
+  const weather = useEditorStore((s) => s.weather);
+  const timeOfDay = useEditorStore((s) => s.timeOfDay);
+  const activeVehicle = useEditorStore((s) => s.activeVehicle);
+  const vehicleSpeedKmh = useEditorStore((s) => s.vehicleSpeedKmh);
   const transformMode = useEditorStore((s) => s.transformMode);
   const activeCategory = useEditorStore((s) => s.activeCategory);
   const gridVisible = useEditorStore((s) => s.gridVisible);
@@ -202,12 +215,15 @@ export function App() {
 
       <header className="topbar">
         <div>
-          <h1>Studio 3D Pro v5.6</h1>
+          <h1>Studio 3D Pro v5.7</h1>
           <span className="subtitle">
             {entityOrder.length} مجسم • {unit === 'cm' ? 'وحدة: سم' : 'وحدة: م'}
           </span>
         </div>
         <div className="top-actions">
+          <button className={`chip ${viewMode === '2d' ? 'info-active' : ''}`} onClick={() => sceneController.setViewMode('2d')}>2D</button>
+          <button className={`chip ${viewMode === '3d' ? 'active' : ''}`} onClick={() => sceneController.setViewMode('3d')}>3D</button>
+          <button className={`chip ${viewMode === 'fpv' ? 'ok-active' : ''}`} onClick={() => sceneController.setViewMode('fpv')}>منظور</button>
           <button
             className={`chip ${magnetEnabled ? 'ok-active' : ''}`}
             onClick={() => {
@@ -284,6 +300,21 @@ export function App() {
               </button>
             </div>
             <div className="settings-row">
+              <span>الطقس (منظور):</span>
+              <div className="settings-btns">
+                <button className={`chip ${weather === 'sunny' ? 'active' : ''}`} onClick={() => sceneController.setWeather('sunny')}>شمس</button>
+                <button className={`chip ${weather === 'cloudy' ? 'active' : ''}`} onClick={() => sceneController.setWeather('cloudy')}>غيوم</button>
+                <button className={`chip ${weather === 'rainy' ? 'active' : ''}`} onClick={() => sceneController.setWeather('rainy')}>مطر</button>
+              </div>
+            </div>
+            <div className="settings-row">
+              <span>الوقت: {Math.floor(timeOfDay).toString().padStart(2, '0')}:00</span>
+              <input
+                type="range" min="0" max="23.5" step="0.5" value={timeOfDay}
+                onChange={(e) => sceneController.setTimeOfDay(parseFloat(e.target.value))}
+              />
+            </div>
+            <div className="settings-row">
               <span>مؤشر الأداء:</span>
               <button className={`chip ${showStats ? 'active' : ''}`} onClick={() => sceneController.toggleStats()}>
                 {showStats ? 'إخفاء إحصائيات GPU' : 'إظهار إحصائيات GPU'}
@@ -339,6 +370,91 @@ export function App() {
             <div>Objects: {renderStats.objects}</div>
           </div>
         )}
+        {viewMode === 'fpv' && (
+          <div className="fpv-bar">
+            <button className={`chip ${activeVehicle === 'bmwX5' ? 'active' : ''}`} onClick={() => sceneController.enterVehicle('bmwX5')}>BMW X5</button>
+            <button className={`chip ${activeVehicle === 'motorcycle' ? 'active' : ''}`} onClick={() => sceneController.enterVehicle('motorcycle')}>دراجة</button>
+            {activeVehicle && (
+              <button className="chip danger" onClick={() => sceneController.exitVehicle()}>نزول</button>
+            )}
+            {activeVehicle && (
+              <span className="speed-pill" dir="ltr">{vehicleSpeedKmh} km/h</span>
+            )}
+          </div>
+        )}
+
+        {viewMode === 'fpv' && !activeVehicle && (
+          <div className="explore-pad" aria-label="التحكم في المشي">
+            <button
+              onPointerDown={() => sceneController.setWalkInput(1, 0)}
+              onPointerUp={() => sceneController.setWalkInput(0, 0)}
+              onPointerLeave={() => sceneController.setWalkInput(0, 0)}
+            >▲</button>
+            <div className="explore-row">
+              <button
+                onPointerDown={() => sceneController.setWalkInput(0, -1)}
+                onPointerUp={() => sceneController.setWalkInput(0, 0)}
+                onPointerLeave={() => sceneController.setWalkInput(0, 0)}
+              >◀</button>
+              <button onClick={() => sceneController.setWalkInput(0, 0, true)}>⤒</button>
+              <button
+                onPointerDown={() => sceneController.setWalkInput(0, 1)}
+                onPointerUp={() => sceneController.setWalkInput(0, 0)}
+                onPointerLeave={() => sceneController.setWalkInput(0, 0)}
+              >▶</button>
+            </div>
+            <button
+              onPointerDown={() => sceneController.setWalkInput(-1, 0)}
+              onPointerUp={() => sceneController.setWalkInput(0, 0)}
+              onPointerLeave={() => sceneController.setWalkInput(0, 0)}
+            >▼</button>
+          </div>
+        )}
+
+        {viewMode === 'fpv' && activeVehicle && (
+          <div className="drive-hud">
+            <div className="steer-group">
+              <button
+                className="steer-btn"
+                onPointerDown={() => updateDrive(throttleUi, -1)}
+                onPointerUp={() => updateDrive(throttleUi, 0)}
+                onPointerLeave={() => updateDrive(throttleUi, 0)}
+              >◀</button>
+              <svg
+                className="steering-wheel"
+                style={{ transform: `rotate(${steerUi * 52}deg)` }}
+                viewBox="0 0 64 64"
+              >
+                <circle cx="32" cy="32" r="24" stroke="currentColor" strokeWidth="6" fill="none" />
+                <circle cx="32" cy="32" r="6" fill="currentColor" />
+                <line x1="8" y1="32" x2="26" y2="32" stroke="currentColor" strokeWidth="5" />
+                <line x1="38" y1="32" x2="56" y2="32" stroke="currentColor" strokeWidth="5" />
+                <line x1="32" y1="38" x2="32" y2="56" stroke="currentColor" strokeWidth="5" />
+              </svg>
+              <button
+                className="steer-btn"
+                onPointerDown={() => updateDrive(throttleUi, 1)}
+                onPointerUp={() => updateDrive(throttleUi, 0)}
+                onPointerLeave={() => updateDrive(throttleUi, 0)}
+              >▶</button>
+            </div>
+            <div className="pedal-group">
+              <button
+                className="pedal gas"
+                onPointerDown={() => updateDrive(1, steerUi)}
+                onPointerUp={() => updateDrive(0, steerUi)}
+                onPointerLeave={() => updateDrive(0, steerUi)}
+              >بنزين</button>
+              <button
+                className="pedal brake"
+                onPointerDown={() => updateDrive(-1, steerUi)}
+                onPointerUp={() => updateDrive(0, steerUi)}
+                onPointerLeave={() => updateDrive(0, steerUi)}
+              >رجوع</button>
+            </div>
+          </div>
+        )}
+
         {exploreMode && (
           <div className="explore-pad" aria-label="التحكم في الاستكشاف">
             <button onClick={() => sceneController.moveExplore(0.8, 0)}>▲</button>
@@ -459,9 +575,22 @@ export function App() {
                 className={`chip ${transformMode === m ? 'active' : ''}`}
                 onClick={() => sceneController.setTransformMode(m)}
               >
-                {m === 'translate' ? 'تحريك' : m === 'rotate' ? 'تدوير' : 'حجم (حواف)'}
+                {m === 'translate' ? 'تحريك' : m === 'rotate' ? 'تدوير' : 'حجم (حواف وزوايا)'}
               </button>
             ))}
+            {selected && (
+              <label className="slider-wrap">
+                <span>حجم عام {selected.transform.scale[0].toFixed(2)}×</span>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="4.0"
+                  step="0.05"
+                  value={Math.min(4, Math.max(0.1, selected.transform.scale[0]))}
+                  onChange={(e) => sceneController.setSelectedUniformScale(parseFloat(e.target.value))}
+                />
+              </label>
+            )}
             {selectedDims && (
               <div className="dim-inputs" dir="ltr">
                 <label>W<input type="number" step={unit === 'cm' ? '1' : '0.1'} defaultValue={metersToUnit(selectedDims.width, unit).toFixed(unit === 'cm' ? 0 : 2)} key={`w-${selectedId}-${unit}-${Math.round(selectedDims.width * 100)}`} onBlur={(e) => handleDimensionInput('x', e.target.value)} /></label>

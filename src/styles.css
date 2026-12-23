@@ -137,3 +137,13 @@ html, body, #root {
 .saved-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .saved-meta small { color: var(--text-secondary); font-size: 10px; }
 .saved-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+.fpv-bar { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; background: rgba(15,23,42,0.88); border: 1px solid var(--border-subtle); padding: 6px 8px; border-radius: var(--r-pill); z-index: 15; }
+.speed-pill { background: var(--status-info-bg); border: 1px solid var(--status-info-border); color: var(--status-info-text); padding: 4px 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.drive-hud { position: absolute; bottom: 64px; left: 12px; right: 12px; display: flex; align-items: center; justify-content: space-between; pointer-events: none; z-index: 16; }
+.steer-group, .pedal-group { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+.steer-btn { width: 44px; height: 44px; border-radius: var(--r-md); border: 1px solid var(--border-strong); background: rgba(15,23,42,0.9); color: #fff; font-size: 16px; cursor: pointer; }
+.steering-wheel { width: 54px; height: 54px; color: #f8fafc; transition: transform 0.08s linear; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.5)); }
+.pedal { min-width: 64px; height: 52px; border-radius: var(--r-md); border: 1px solid var(--border-strong); font-size: 12px; font-weight: 700; color: #fff; cursor: pointer; }
+.pedal.gas { background: rgba(16,185,129,0.85); }
+.pedal.brake { background: rgba(225,29,72,0.85); }
