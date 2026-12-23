@@ -505,6 +505,9 @@ export class SceneController {
     this.engine.addImportedObject(id, obj);
     useEditorStore.getState().selectEntity(id, false);
     this.engine.setSelectedEntity(id);
+    if (useEditorStore.getState().viewMode !== 'fpv') {
+      this.engine.focusEntity(id);
+    }
     return entity;
   }
 

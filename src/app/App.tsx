@@ -215,7 +215,7 @@ export function App() {
 
       <header className="topbar">
         <div>
-          <h1>Studio 3D Pro v5.7</h1>
+          <h1>Studio 3D Pro v5.8</h1>
           <span className="subtitle">
             {entityOrder.length} مجسم • {unit === 'cm' ? 'وحدة: سم' : 'وحدة: م'}
           </span>

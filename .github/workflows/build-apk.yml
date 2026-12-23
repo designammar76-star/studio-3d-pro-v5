@@ -1,4 +1,4 @@
-name: Build Studio 3D Pro v5 APK
+name: Build Studio 3D Pro v5.8 APK
 
 on:
   push:
@@ -55,5 +55,5 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Studio-3D-Pro-v5-debug-apk
+          name: Studio-3D-Pro-v5.8-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk

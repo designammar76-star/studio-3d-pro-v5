@@ -1287,8 +1287,14 @@ export class StudioEngine {
       child.userData.entityId = id;
       if (child instanceof THREE.Mesh) {
         this.registry.register(child.geometry);
-        if (Array.isArray(child.material)) child.material.forEach((m) => this.registry.register(m));
-        else this.registry.register(child.material);
+        if (child.material) {
+          if (Array.isArray(child.material)) child.material.forEach((m) => this.registry.register(m));
+          else this.registry.register(child.material);
+        }
+        if (this.viewMode === '2d' && !this.blueprintOverrides.has(child)) {
+          this.blueprintOverrides.set(child, child.material);
+          child.material = this.blueprintMat;
+        }
       }
     });
     this.contentRoot.add(object);

@@ -46,15 +46,49 @@ function detectFormat(buffer: ArrayBuffer, filename: string): string {
   return ext || 'unknown';
 }
 
+async function readFileAsArrayBuffer(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === 'function') {
+    try {
+      const buf = await file.arrayBuffer();
+      if (buf.byteLength > 0) return buf;
+    } catch {
+      // Fallback to FileReader for Android WebView content:// URIs
+    }
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+      else reject(new Error('تعذر قراءة بيانات الملف'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('تعذر قراءة الملف من الجهاز'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
 export async function loadModelFromFile(file: File): Promise<THREE.Object3D> {
-  const buffer = await file.arrayBuffer();
-  const fmt = detectFormat(buffer, file.name);
+  const buffer = await readFileAsArrayBuffer(file);
+  if (buffer.byteLength === 0) {
+    throw new Error('الملف فارغ أو تعذر الوصول إلى محتواه على الجهاز');
+  }
+  const fmt = detectFormat(buffer, file.name || '');
   let obj: THREE.Object3D;
 
   if (fmt === 'glb' || fmt === 'gltf') {
     const loader = new GLTFLoader();
     obj = await new Promise((resolve, reject) => {
-      loader.parse(buffer, '', (gltf) => resolve(gltf.scene), reject);
+      loader.parse(
+        buffer,
+        '',
+        (gltf) => {
+          if (!gltf?.scene) reject(new Error('ملف GLB/GLTF لا يحتوي على مشهد صالح'));
+          else resolve(gltf.scene);
+        },
+        (err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          reject(new Error(`فشل تحليل ملف GLB/GLTF: ${msg}`));
+        }
+      );
     });
   } else if (fmt === 'obj') {
     const loader = new OBJLoader();
@@ -79,7 +113,7 @@ export async function loadModelFromFile(file: File): Promise<THREE.Object3D> {
 
 export async function loadHDRFromFile(file: File): Promise<THREE.DataTexture> {
   const loader = new RGBELoader();
-  const buffer = await file.arrayBuffer();
+  const buffer = await readFileAsArrayBuffer(file);
   const texData = loader.parse(buffer);
   const data =
     texData.data instanceof Float32Array
