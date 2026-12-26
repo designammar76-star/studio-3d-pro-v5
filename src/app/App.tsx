@@ -20,6 +20,7 @@ import {
 } from '../domain/lighting/presets';
 import { TEMPLATE_CATALOG } from '../domain/templates/catalog';
 import { MATERIAL_PRESET_LIST } from '../engine/materials/ProceduralMaterials';
+import { DEFAULT_PBR_MATERIAL_SETTINGS, type PBRMaterialSettings } from '../domain/materials/PBRMaterial';
 import { useEditorStore } from '../stores/editor.store';
 import { useSceneStore } from '../stores/scene.store';
 
@@ -44,6 +45,20 @@ export function App() {
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [steerUi, setSteerUi] = useState(0);
   const [throttleUi, setThrottleUi] = useState(0);
+  const [pbrControls, setPbrControls] = useState<PBRMaterialSettings>({ ...DEFAULT_PBR_MATERIAL_SETTINGS });
+
+  const updatePBR = (patch: Partial<PBRMaterialSettings>) => {
+    setPbrControls((current) => ({ ...current, ...patch }));
+    sceneController.setSelectedPBRMaterialSettings(patch);
+  };
+
+  const resetPBR = () => {
+    if (sceneController.resetSelectedPBRMaterialSettings() && selectedId) {
+      const summary = sceneController.getPBRMaterialSummary(selectedId);
+      setPbrControls({ ...DEFAULT_PBR_MATERIAL_SETTINGS, ...(summary ?? {}) });
+      notify('تمت استعادة قيم الخامة الأصلية');
+    }
+  };
 
   const updateDrive = (nextThrottle: number, nextSteer: number) => {
     setThrottleUi(nextThrottle);
@@ -94,6 +109,19 @@ export function App() {
   const entities = useSceneStore((s) => s.entities);
   const entityOrder = useSceneStore((s) => s.entityOrder);
   const selected = selectedId ? entities[selectedId] : null;
+
+  useEffect(() => {
+    if (!selectedId) {
+      setPbrControls({ ...DEFAULT_PBR_MATERIAL_SETTINGS });
+      return;
+    }
+    const summary = sceneController.getPBRMaterialSummary(selectedId);
+    setPbrControls({
+      ...DEFAULT_PBR_MATERIAL_SETTINGS,
+      ...(summary ?? {}),
+      ...(selected?.pbr ?? {}),
+    });
+  }, [selectedId, selected?.pbr, partMaterialMode]);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -707,6 +735,76 @@ export function App() {
               </label>
             )}
             <span className="sep" />
+            <div className="pbr-section" aria-label="إعدادات PBR">
+              <strong>الخامات الفيزيائية (PBR)</strong>
+              <button className="chip" disabled={!selectedId || partMaterialMode} onClick={resetPBR}>
+                إعادة القيم الأصلية
+              </button>
+              <label className="slider-wrap">
+                <span>الخشونة {pbrControls.roughness.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="1" step="0.01"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.roughness}
+                  onChange={(e) => updatePBR({ roughness: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>المعدنية {pbrControls.metalness.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="1" step="0.01"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.metalness}
+                  onChange={(e) => updatePBR({ metalness: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>الشفافية {pbrControls.opacity.toFixed(2)}</span>
+                <input
+                  type="range" min="0.05" max="1" step="0.01"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.opacity}
+                  onChange={(e) => updatePBR({ opacity: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>قوة Normal Map {pbrControls.normalScale.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="2" step="0.05"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.normalScale}
+                  onChange={(e) => updatePBR({ normalScale: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>قوة AO {pbrControls.aoMapIntensity.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="2" step="0.05"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.aoMapIntensity}
+                  onChange={(e) => updatePBR({ aoMapIntensity: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>شدة الانبعاث {pbrControls.emissiveIntensity.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="5" step="0.05"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.emissiveIntensity}
+                  onChange={(e) => updatePBR({ emissiveIntensity: parseFloat(e.target.value) })}
+                />
+              </label>
+              <label className="slider-wrap">
+                <span>انعكاسات البيئة {pbrControls.envMapIntensity.toFixed(2)}</span>
+                <input
+                  type="range" min="0" max="5" step="0.05"
+                  disabled={!selectedId || partMaterialMode}
+                  value={pbrControls.envMapIntensity}
+                  onChange={(e) => updatePBR({ envMapIntensity: parseFloat(e.target.value) })}
+                />
+              </label>
+              {partMaterialMode && <small>أوقف وضع الخامة للقطعة لتعديل قيم PBR للمجسم بالكامل.</small>}
+            </div>
             {MATERIAL_PRESET_LIST.map((m) => (
               <button
                 key={m.id}

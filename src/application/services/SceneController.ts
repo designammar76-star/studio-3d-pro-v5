@@ -4,6 +4,7 @@ import {
   generateLinearArray,
 } from '../../domain/city/CityMath';
 import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
+import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
 import { unitToMeters, type MeasurementUnit } from '../../domain/geometry/SnapMath';
 import {
   CAMERA_PRESETS,
@@ -547,6 +548,48 @@ export class SceneController {
     this.colorGrade = normalizeColorGradeSettings(settings);
     this.exposure = this.colorGrade.exposure;
     this.engine?.setColorGrade(this.colorGrade);
+  }
+
+  setSelectedPBRMaterialSettings(patch: PBRMaterialOverrides): boolean {
+    const editor = useEditorStore.getState();
+    if (editor.partMaterialMode) return false;
+    const ids = this.getTargetEntityIds();
+    if (ids.length === 0) return false;
+
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      const normalized = normalizePBRMaterialOverrides({ ...entity.pbr, ...patch });
+      const nextEntity: SceneEntity = Object.keys(normalized).length > 0
+        ? { ...entity, pbr: normalized }
+        : (() => {
+            const { pbr: _pbr, ...withoutPbr } = entity;
+            return withoutPbr;
+          })();
+      useSceneStore.getState().addEntity(nextEntity);
+      this.engine?.setPBRMaterialSettings(id, normalized);
+    }
+    return true;
+  }
+
+  resetSelectedPBRMaterialSettings(): boolean {
+    const editor = useEditorStore.getState();
+    if (editor.partMaterialMode) return false;
+    const ids = this.getTargetEntityIds();
+    if (ids.length === 0) return false;
+
+    for (const id of ids) {
+      const entity = useSceneStore.getState().entities[id];
+      if (!entity) continue;
+      const { pbr: _pbr, ...withoutPbr } = entity;
+      useSceneStore.getState().addEntity(withoutPbr);
+      this.engine?.setPBRMaterialSettings(id, {});
+    }
+    return true;
+  }
+
+  getPBRMaterialSummary(id: string): PBRMaterialSettings | null {
+    return this.engine?.getPBRMaterialSummary(id) ?? null;
   }
 
   applyCameraPreset(id: CameraPresetId): void {

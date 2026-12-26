@@ -80,3 +80,7 @@ Every implementation slice must:
 ## First implementation target
 
 Start with E1 instrumentation and lifecycle characterization, then implement E2 as a renderer-owned color pipeline. Do not implement color grading by applying CSS filters to the viewport or by mutating imported materials as a substitute for post-processing.
+
+## E3 implementation note — non-destructive PBR overrides
+
+The first E3 slice adds sparse PBR overrides to scene entities for roughness, metalness, opacity, normal-map strength, AO intensity, emissive intensity, and environment-reflection intensity. Overrides are applied to existing `MeshStandardMaterial` / `MeshPhysicalMaterial` instances without replacing or modifying imported texture maps, base colors, or unrelated material fields. Original scalar values are captured in a WeakMap and restored when overrides are reset. PBR controls are entity-wide and intentionally disabled while sub-part material mode is active, because a single entity-level setting cannot safely model independent per-part material state. Existing procedural presets, custom texture upload, color selection, and UV controls remain in place. Project JSON schema v1 tolerates the new optional entity field, while complete imported asset packaging remains an E4 task.

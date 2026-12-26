@@ -49,6 +49,8 @@ import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
 import { FrameMetrics } from '../diagnostics/FrameMetrics';
 import { ColorGradePass } from '../postprocessing/ColorGradePass';
+import type { PBRMaterialOverrides, PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
+import { applyPBRMaterialOverrides, applyPBROverridesToObject, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
 export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
@@ -166,6 +168,7 @@ export class StudioEngine {
   private objects = new Map<string, THREE.Object3D>();
   private animatedTextures = new Set<THREE.Texture>();
   private entitySnapshots = new Map<string, SceneEntity>();
+  private pbrOverridesByEntity = new Map<string, PBRMaterialOverrides>();
   private selectedId: string | null = null;
   private selectedIds: string[] = [];
   private selectedSubMesh: THREE.Mesh | null = null;
@@ -1296,6 +1299,8 @@ export class StudioEngine {
     const obj = buildTemplateObject(entity, this.registry);
     obj.visible = entity.visible;
     this.applyTransformToObject(obj, entity.transform);
+    const pbr = entity.pbr ?? this.pbrOverridesByEntity.get(entity.id);
+    if (pbr) applyPBROverridesToObject(obj, pbr);
     this.contentRoot.add(obj);
     this.objects.set(entity.id, obj);
   }
@@ -1325,6 +1330,8 @@ export class StudioEngine {
 
   addEntity(entity: SceneEntity): void {
     this.entitySnapshots.set(entity.id, entity);
+    if (entity.pbr && Object.keys(entity.pbr).length > 0) this.pbrOverridesByEntity.set(entity.id, entity.pbr);
+    else this.pbrOverridesByEntity.delete(entity.id);
     this.removeObjectOnly(entity.id);
     this.createObjectForEntity(entity);
   }
@@ -1344,6 +1351,8 @@ export class StudioEngine {
         }
       }
     });
+    const pbr = this.pbrOverridesByEntity.get(id);
+    if (pbr) applyPBROverridesToObject(object, pbr);
     this.contentRoot.add(object);
     this.objects.set(id, object);
   }
@@ -1372,6 +1381,8 @@ export class StudioEngine {
       mesh.material = material;
       this.registry.register(material);
     }
+    const pbr = this.pbrOverridesByEntity.get(id) ?? this.entitySnapshots.get(id)?.pbr;
+    if (pbr) applyPBRMaterialOverrides(material, pbr);
   }
 
   async applyCustomTexture(
@@ -1402,9 +1413,36 @@ export class StudioEngine {
         mesh.material = material;
         this.registry.register(material);
       }
+      const pbr = this.pbrOverridesByEntity.get(id) ?? this.entitySnapshots.get(id)?.pbr;
+      if (pbr) applyPBRMaterialOverrides(material, pbr);
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  setPBRMaterialSettings(id: string, settings?: PBRMaterialOverrides): number {
+    const normalized = normalizePBRMaterialOverrides(settings);
+    if (Object.keys(normalized).length > 0) this.pbrOverridesByEntity.set(id, normalized);
+    else this.pbrOverridesByEntity.delete(id);
+
+    const snapshot = this.entitySnapshots.get(id);
+    if (snapshot) {
+      if (Object.keys(normalized).length > 0) {
+        this.entitySnapshots.set(id, { ...snapshot, pbr: normalized });
+      } else {
+        const { pbr: _pbr, ...withoutPbr } = snapshot;
+        this.entitySnapshots.set(id, withoutPbr);
+      }
+    }
+
+    const object = this.objects.get(id);
+    if (!object || this.partMaterialMode) return 0;
+    return applyPBROverridesToObject(object, normalized);
+  }
+
+  getPBRMaterialSummary(id: string): PBRMaterialSettings | null {
+    const object = this.objects.get(id);
+    return object ? summarizePBRMaterialSettings(object) : null;
   }
 
   updateMaterialUV(id: string, uvMode: UVMode, repeat: number): void {
@@ -1479,6 +1517,7 @@ export class StudioEngine {
 
   removeEntity(id: string): void {
     this.entitySnapshots.delete(id);
+    this.pbrOverridesByEntity.delete(id);
     this.removeObjectOnly(id);
     if (this.selectedId === id) this.selectedId = null;
     this.selectedIds = this.selectedIds.filter((x) => x !== id);
@@ -1794,6 +1833,7 @@ export class StudioEngine {
     this.objects.clear();
     this.animatedTextures.clear();
     this.entitySnapshots.clear();
+    this.pbrOverridesByEntity.clear();
     this.registry.disposeAll();
     this.gridHelper.geometry.dispose();
     (this.gridHelper.material as THREE.Material).dispose();

@@ -34,6 +34,8 @@ export type MaterialPresetId =
 
 export type UVMode = 'tile' | 'fit';
 
+import type { PBRMaterialOverrides } from '../materials/PBRMaterial';
+
 export interface TransformData {
   position: Vec3;
   rotation: Vec3; // radians
@@ -49,6 +51,8 @@ export interface SceneEntity {
   materialPreset?: MaterialPresetId;
   uvMode?: UVMode;
   uvRepeat?: number;
+  /** Explicit scalar PBR overrides; unspecified fields retain imported material values. */
+  pbr?: PBRMaterialOverrides;
   visible: boolean;
   transform: TransformData;
 }
