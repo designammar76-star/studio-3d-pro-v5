@@ -592,6 +592,10 @@ export class SceneController {
     return this.engine?.getPBRMaterialSummary(id) ?? null;
   }
 
+  hasPhysicalPBRMaterials(id: string): boolean {
+    return this.engine?.hasPhysicalPBRMaterials(id) ?? false;
+  }
+
   applyCameraPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS.find((p) => p.id === id);
     if (preset) this.engine?.applyCameraPreset(preset);

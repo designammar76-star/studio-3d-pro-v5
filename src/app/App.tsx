@@ -46,6 +46,7 @@ export function App() {
   const [steerUi, setSteerUi] = useState(0);
   const [throttleUi, setThrottleUi] = useState(0);
   const [pbrControls, setPbrControls] = useState<PBRMaterialSettings>({ ...DEFAULT_PBR_MATERIAL_SETTINGS });
+  const [supportsPhysicalPBR, setSupportsPhysicalPBR] = useState(false);
 
   const updatePBR = (patch: Partial<PBRMaterialSettings>) => {
     setPbrControls((current) => ({ ...current, ...patch }));
@@ -113,9 +114,11 @@ export function App() {
   useEffect(() => {
     if (!selectedId) {
       setPbrControls({ ...DEFAULT_PBR_MATERIAL_SETTINGS });
+      setSupportsPhysicalPBR(false);
       return;
     }
     const summary = sceneController.getPBRMaterialSummary(selectedId);
+    setSupportsPhysicalPBR(sceneController.hasPhysicalPBRMaterials(selectedId));
     setPbrControls({
       ...DEFAULT_PBR_MATERIAL_SETTINGS,
       ...(summary ?? {}),
@@ -805,6 +808,43 @@ export function App() {
               </label>
               {partMaterialMode && <small>أوقف وضع الخامة للقطعة لتعديل قيم PBR للمجسم بالكامل.</small>}
             </div>
+            {supportsPhysicalPBR && (
+              <div className="pbr-section" aria-label="خصائص المواد الفيزيائية المتقدمة">
+                <strong>خصائص Physical المتقدمة</strong>
+                <label className="slider-wrap"><span>Clearcoat {(pbrControls.clearcoat ?? 0).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.clearcoat ?? 0}
+                    onChange={(e) => updatePBR({ clearcoat: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>خشونة Clearcoat {(pbrControls.clearcoatRoughness ?? 0).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.clearcoatRoughness ?? 0}
+                    onChange={(e) => updatePBR({ clearcoatRoughness: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>Transmission {(pbrControls.transmission ?? 0).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.transmission ?? 0}
+                    onChange={(e) => updatePBR({ transmission: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>IOR {(pbrControls.ior ?? 1.5).toFixed(2)}</span>
+                  <input type="range" min="1" max="2.333" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.ior ?? 1.5}
+                    onChange={(e) => updatePBR({ ior: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>Sheen {(pbrControls.sheen ?? 0).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.sheen ?? 0}
+                    onChange={(e) => updatePBR({ sheen: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>خشونة Sheen {(pbrControls.sheenRoughness ?? 1).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.sheenRoughness ?? 1}
+                    onChange={(e) => updatePBR({ sheenRoughness: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>Iridescence {(pbrControls.iridescence ?? 0).toFixed(2)}</span>
+                  <input type="range" min="0" max="1" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.iridescence ?? 0}
+                    onChange={(e) => updatePBR({ iridescence: parseFloat(e.target.value) })} />
+                </label>
+                <label className="slider-wrap"><span>Iridescence IOR {(pbrControls.iridescenceIOR ?? 1.3).toFixed(2)}</span>
+                  <input type="range" min="1" max="2.333" step="0.01" disabled={!selectedId || partMaterialMode} value={pbrControls.iridescenceIOR ?? 1.3}
+                    onChange={(e) => updatePBR({ iridescenceIOR: parseFloat(e.target.value) })} />
+                </label>
+              </div>
+            )}
             {MATERIAL_PRESET_LIST.map((m) => (
               <button
                 key={m.id}

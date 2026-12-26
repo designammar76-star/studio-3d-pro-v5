@@ -50,7 +50,7 @@ import { ResourceRegistry } from '../resources/ResourceRegistry';
 import { FrameMetrics } from '../diagnostics/FrameMetrics';
 import { ColorGradePass } from '../postprocessing/ColorGradePass';
 import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
-import { applyPBRMaterialOverrides, applyPBROverridesToObject, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
+import { applyPBRMaterialOverrides, applyPBROverridesToObject, hasPhysicalPBRMaterials, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
 export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
@@ -1443,6 +1443,11 @@ export class StudioEngine {
   getPBRMaterialSummary(id: string): PBRMaterialSettings | null {
     const object = this.objects.get(id);
     return object ? summarizePBRMaterialSettings(object) : null;
+  }
+
+  hasPhysicalPBRMaterials(id: string): boolean {
+    const object = this.objects.get(id);
+    return object ? hasPhysicalPBRMaterials(object) : false;
   }
 
   updateMaterialUV(id: string, uvMode: UVMode, repeat: number): void {
