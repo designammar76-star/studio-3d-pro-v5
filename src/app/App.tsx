@@ -364,10 +364,10 @@ export function App() {
 
         {showStats && (
           <div className="stats-pill" dir="ltr">
-            <div>Draws: {renderStats.drawCalls}</div>
-            <div>Tris: {renderStats.triangles.toLocaleString()}</div>
-            <div>Geo: {renderStats.geometries} | Tex: {renderStats.textures}</div>
-            <div>Objects: {renderStats.objects}</div>
+            <div>FPS: {renderStats.fps > 0 ? renderStats.fps.toFixed(1) : '—'} | Frame: {renderStats.frameTimeMs > 0 ? renderStats.frameTimeMs.toFixed(1) : '—'} ms</div>
+            <div>Render CPU: {renderStats.renderTimeMs.toFixed(2)} ms</div>
+            <div>Draws: {renderStats.drawCalls} | Tris: {renderStats.triangles.toLocaleString()}</div>
+            <div>Geo: {renderStats.geometries} | Tex: {renderStats.textures} | Objects: {renderStats.objects}</div>
           </div>
         )}
         {viewMode === 'fpv' && (
