@@ -39,6 +39,7 @@ import { buildTemplateObject } from '../adapters/TemplateFactory';
 import { buildVehicleRig, type VehicleRig } from '../adapters/VehicleFactory';
 import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
+import { FrameMetrics } from '../diagnostics/FrameMetrics';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
 export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
@@ -204,7 +205,7 @@ export class StudioEngine {
   private guideLineMat: THREE.LineBasicMaterial;
 
   private lastFrameMs = performance.now();
-  private readonly frameIntervalsMs: number[] = [];
+  private readonly frameMetrics = new FrameMetrics(60);
   private lastRenderTimeMs = 0;
   private rafId: number | null = null;
   private disposed = false;
@@ -1244,17 +1245,14 @@ export class StudioEngine {
 
   getStats(): EngineRenderStats {
     const info = this.renderer?.info;
-    const frameTimeMs = this.frameIntervalsMs.length > 0
-      ? this.frameIntervalsMs.reduce((sum, value) => sum + value, 0) / this.frameIntervalsMs.length
-      : 0;
+    const frameMetrics = this.frameMetrics.snapshot();
     return {
       drawCalls: info?.render.calls ?? 0,
       triangles: info?.render.triangles ?? 0,
       geometries: info?.memory.geometries ?? 0,
       textures: info?.memory.textures ?? 0,
       objects: this.objects.size,
-      frameTimeMs,
-      fps: frameTimeMs > 0 ? 1000 / frameTimeMs : 0,
+      ...frameMetrics,
       renderTimeMs: this.lastRenderTimeMs,
     };
   }
@@ -1590,10 +1588,7 @@ export class StudioEngine {
       const frameIntervalMs = Math.max(0, now - this.lastFrameMs);
       const dt = Math.min(0.05, Math.max(0.001, frameIntervalMs / 1000));
       this.lastFrameMs = now;
-      if (frameIntervalMs > 0) {
-        this.frameIntervalsMs.push(frameIntervalMs);
-        if (this.frameIntervalsMs.length > 60) this.frameIntervalsMs.shift();
-      }
+      this.frameMetrics.record(frameIntervalMs);
 
       for (const tex of this.animatedTextures) {
         tex.offset.y = (tex.offset.y + 0.006) % 1;
