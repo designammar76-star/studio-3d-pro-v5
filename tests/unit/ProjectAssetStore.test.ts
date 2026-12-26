@@ -40,6 +40,18 @@ describe('ProjectAssetStore', () => {
     expect(Array.from(restoredSnapshot[0].data)).toEqual(Array.from(data));
   });
 
+  it('replaces a binary without changing its asset ID or kind', async () => {
+    const store = new ProjectAssetStore();
+    const id = store.addBlob(new Blob([new Uint8Array([1, 2]).buffer]), 'before.glb', 'model');
+    store.replaceBlob(id, new Blob([new Uint8Array([9, 8, 7]).buffer]), 'after.glb', 'model/gltf-binary');
+    const snapshot = await store.snapshot();
+    expect(snapshot).toHaveLength(1);
+    expect(snapshot[0].id).toBe(id);
+    expect(snapshot[0].kind).toBe('model');
+    expect(snapshot[0].filename).toBe('after.glb');
+    expect(Array.from(snapshot[0].data)).toEqual([9, 8, 7]);
+  });
+
   it('retains only referenced assets of the selected kind', async () => {
     const store = new ProjectAssetStore();
     const modelA = store.addBlob(new Blob([new Uint8Array([1]).buffer]), 'a.glb', 'model');
