@@ -1,0 +1,82 @@
+import type { S3DAssetFile, S3DAssetKind } from '../../domain/project/schema';
+
+interface InMemoryAsset {
+  id: string;
+  kind: S3DAssetKind;
+  filename: string;
+  mimeType: string;
+  blob: Blob;
+}
+
+/**
+ * Holds the original binary files for the current project without eagerly
+ * duplicating their bytes. Binary copies are materialized only at save/export.
+ */
+export class ProjectAssetStore {
+  private readonly assets = new Map<string, InMemoryAsset>();
+  private sequence = 0;
+
+  addFile(file: File, kind: S3DAssetKind): string {
+    return this.addBlob(file, file.name || `asset-${kind}`, kind, file.type);
+  }
+
+  addBlob(blob: Blob, filename: string, kind: S3DAssetKind, mimeType = blob.type): string {
+    const safeName = filename.replace(/[\\/\\0]/g, '_').slice(0, 160) || `asset-${kind}`;
+    this.sequence += 1;
+    const id = `asset-${kind}-${Date.now().toString(36)}-${this.sequence.toString(36)}`;
+    this.assets.set(id, {
+      id,
+      kind,
+      filename: safeName,
+      mimeType: mimeType || 'application/octet-stream',
+      blob,
+    });
+    return id;
+  }
+
+  getFile(id: string): File | null {
+    const asset = this.assets.get(id);
+    if (!asset) return null;
+    return new File([asset.blob], asset.filename, { type: asset.mimeType });
+  }
+
+  has(id: string): boolean {
+    return this.assets.has(id);
+  }
+
+  remove(id: string): void {
+    this.assets.delete(id);
+  }
+
+  clear(): void {
+    this.assets.clear();
+  }
+
+  replace(assets: S3DAssetFile[]): void {
+    this.clear();
+    for (const asset of assets) {
+      this.assets.set(asset.id, {
+        id: asset.id,
+        kind: asset.kind,
+        filename: asset.filename,
+        mimeType: asset.mimeType,
+        blob: new Blob([asset.data], { type: asset.mimeType }),
+      });
+    }
+  }
+
+  async snapshot(): Promise<S3DAssetFile[]> {
+    const result: S3DAssetFile[] = [];
+    for (const asset of this.assets.values()) {
+      result.push({
+        id: asset.id,
+        kind: asset.kind,
+        filename: asset.filename,
+        mimeType: asset.mimeType,
+        sizeBytes: asset.blob.size,
+        data: new Uint8Array(await asset.blob.arrayBuffer()),
+      });
+    }
+    return result;
+  }
+}
