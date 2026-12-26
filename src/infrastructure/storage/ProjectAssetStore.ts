@@ -62,6 +62,10 @@ export class ProjectAssetStore {
     return this.assets.has(id);
   }
 
+  getKind(id: string): S3DAssetKind | null {
+    return this.assets.get(id)?.kind ?? null;
+  }
+
   remove(id: string): void {
     this.assets.delete(id);
   }

@@ -4,6 +4,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { clone as cloneSkinnedObject } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import {
   buildMeasureResult,
   computeBoundingDimensions,
@@ -51,7 +52,7 @@ import { ResourceRegistry } from '../resources/ResourceRegistry';
 import { FrameMetrics } from '../diagnostics/FrameMetrics';
 import { ColorGradePass } from '../postprocessing/ColorGradePass';
 import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
-import { applyPBRMaterialOverrides, applyPBROverridesToObject, hasPhysicalPBRMaterials, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
+import { applyPBRMaterialOverrides, applyPBROverridesToObject, cloneMaterialForProjectSnapshot, hasPhysicalPBRMaterials, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
 export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
@@ -1674,7 +1675,7 @@ export class StudioEngine {
   getEntitySnapshotForExport(id: string): THREE.Object3D | null {
     const source = this.objects.get(id);
     if (!source) return null;
-    const clone = source.clone(true);
+    const clone = cloneSkinnedObject(source);
     clone.position.set(0, 0, 0);
     clone.rotation.set(0, 0, 0);
     clone.scale.set(1, 1, 1);
@@ -1684,9 +1685,19 @@ export class StudioEngine {
     const cloneMeshes: THREE.Mesh[] = [];
     source.traverse((child) => { if (child instanceof THREE.Mesh) sourceMeshes.push(child); });
     clone.traverse((child) => { if (child instanceof THREE.Mesh) cloneMeshes.push(child); });
+    const materialCopies = new Map<THREE.Material, THREE.Material>();
+    const copyMaterial = (material: THREE.Material): THREE.Material => {
+      const existing = materialCopies.get(material);
+      if (existing) return existing;
+      const copy = cloneMaterialForProjectSnapshot(material);
+      materialCopies.set(material, copy);
+      return copy;
+    };
     for (let index = 0; index < Math.min(sourceMeshes.length, cloneMeshes.length); index += 1) {
-      const originalMaterial = this.blueprintOverrides.get(sourceMeshes[index]);
-      if (originalMaterial) cloneMeshes[index].material = originalMaterial;
+      const originalMaterial = this.blueprintOverrides.get(sourceMeshes[index]) ?? sourceMeshes[index].material;
+      cloneMeshes[index].material = Array.isArray(originalMaterial)
+        ? originalMaterial.map(copyMaterial)
+        : copyMaterial(originalMaterial);
     }
 
     clone.updateMatrixWorld(true);

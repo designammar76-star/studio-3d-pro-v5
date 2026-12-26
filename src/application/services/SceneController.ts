@@ -811,15 +811,15 @@ export class SceneController {
     this.projectAssets.retainKind('environment', this.environmentAssetId ? [this.environmentAssetId] : []);
 
     for (const entity of entities) {
-      if (entity.modelAssetId && !this.projectAssets.has(entity.modelAssetId)) {
-        throw new Error(`ملف المجسم ${entity.name} غير موجود في مخزن المشروع.`);
+      if (entity.modelAssetId && this.projectAssets.getKind(entity.modelAssetId) !== 'model') {
+        throw new Error(`ملف المجسم ${entity.name} مفقود أو نوعه غير صحيح.`);
       }
-      if (entity.customTextureAssetId && !this.projectAssets.has(entity.customTextureAssetId)) {
-        throw new Error(`ملف الإكساء المرتبط بـ ${entity.name} غير موجود.`);
+      if (entity.customTextureAssetId && this.projectAssets.getKind(entity.customTextureAssetId) !== 'texture') {
+        throw new Error(`ملف الإكساء المرتبط بـ ${entity.name} مفقود أو نوعه غير صحيح.`);
       }
     }
-    if (this.environmentAssetId && !this.projectAssets.has(this.environmentAssetId)) {
-      throw new Error('ملف بيئة HDR المرتبط بالمشروع غير موجود.');
+    if (this.environmentAssetId && this.projectAssets.getKind(this.environmentAssetId) !== 'environment') {
+      throw new Error('ملف بيئة HDR المرتبط بالمشروع مفقود أو نوعه غير صحيح.');
     }
 
     const scene: S3DSceneFile = {
@@ -874,17 +874,23 @@ export class SceneController {
 
     for (const entity of scene.entities) {
       if (entity.modelAssetId) {
+        if (incomingStore.getKind(entity.modelAssetId) !== 'model') {
+          throw new Error(`مرجع المجسم ${entity.name} لا يشير إلى أصل من نوع model.`);
+        }
         const modelFile = incomingStore.getFile(entity.modelAssetId);
         if (!modelFile) throw new Error(`ملف المجسم ${entity.name} غير موجود في المشروع.`);
         modelObjects.set(entity.id, await loadModelFromFile(modelFile));
       }
-      if (entity.customTextureAssetId && !incomingStore.has(entity.customTextureAssetId)) {
-        throw new Error(`ملف الإكساء الخاص بـ ${entity.name} مفقود.`);
+      if (entity.customTextureAssetId && incomingStore.getKind(entity.customTextureAssetId) !== 'texture') {
+        throw new Error(`ملف الإكساء الخاص بـ ${entity.name} مفقود أو نوعه غير صحيح.`);
       }
     }
 
     let environmentTexture: THREE.DataTexture | null = null;
     if (scene.environmentAssetId) {
+      if (incomingStore.getKind(scene.environmentAssetId) !== 'environment') {
+        throw new Error('مرجع بيئة HDR لا يشير إلى أصل من نوع environment.');
+      }
       const environmentFile = incomingStore.getFile(scene.environmentAssetId);
       if (!environmentFile) throw new Error('ملف بيئة HDR غير موجود في المشروع.');
       environmentTexture = await loadHDRFromFile(environmentFile);

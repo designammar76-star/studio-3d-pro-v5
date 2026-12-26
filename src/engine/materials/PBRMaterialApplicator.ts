@@ -124,3 +124,40 @@ export function summarizePBRMaterialSettings(object: THREE.Object3D): PBRMateria
   }
   return summary;
 }
+
+/**
+ * Makes an export-only copy of a material and restores the pre-override scalar
+ * values when they were captured. This keeps entity PBR overrides in scene.json
+ * instead of baking them into the model asset.
+ */
+export function cloneMaterialForProjectSnapshot(material: THREE.Material): THREE.Material {
+  const clone = material.clone();
+  if (!(material instanceof THREE.MeshStandardMaterial) || !(clone instanceof THREE.MeshStandardMaterial)) {
+    return clone;
+  }
+  const baseline = baselines.get(material);
+  if (!baseline) return clone;
+
+  clone.roughness = baseline.roughness;
+  clone.metalness = baseline.metalness;
+  clone.opacity = baseline.opacity;
+  clone.transparent = baseline.transparent;
+  clone.depthWrite = baseline.depthWrite;
+  clone.normalScale.set(baseline.normalScaleX, baseline.normalScaleY);
+  clone.aoMapIntensity = baseline.aoMapIntensity;
+  clone.emissiveIntensity = baseline.emissiveIntensity;
+  clone.envMapIntensity = baseline.envMapIntensity;
+
+  if (clone instanceof THREE.MeshPhysicalMaterial && baseline.physical) {
+    clone.clearcoat = baseline.physical.clearcoat;
+    clone.clearcoatRoughness = baseline.physical.clearcoatRoughness;
+    clone.transmission = baseline.physical.transmission;
+    clone.ior = baseline.physical.ior;
+    clone.sheen = baseline.physical.sheen;
+    clone.sheenRoughness = baseline.physical.sheenRoughness;
+    clone.iridescence = baseline.physical.iridescence;
+    clone.iridescenceIOR = baseline.physical.iridescenceIOR;
+  }
+  clone.needsUpdate = true;
+  return clone;
+}

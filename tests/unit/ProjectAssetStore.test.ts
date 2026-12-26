@@ -34,6 +34,7 @@ describe('ProjectAssetStore', () => {
     restored.addBlob(new Blob([new Uint8Array([9]).buffer]), 'old.bin', 'texture');
     restored.replace(bundle);
     expect(restored.has(id)).toBe(true);
+    expect(restored.getKind(id)).toBe('environment');
     expect(restored.getFile(id)?.name).toBe('asset.bin');
     const restoredSnapshot = await restored.snapshot();
     expect(Array.from(restoredSnapshot[0].data)).toEqual(Array.from(data));

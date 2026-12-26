@@ -45,6 +45,26 @@ describe('applyPBRMaterialOverrides', () => {
     expect(material.depthWrite).toBe(false);
     material.dispose();
   });
+  it('exports baseline material values while keeping live PBR overrides intact', () => {
+    const material = new THREE.MeshPhysicalMaterial({
+      roughness: 0.78,
+      metalness: 0.15,
+      clearcoat: 0.22,
+      transmission: 0.05,
+    });
+    applyPBRMaterialOverrides(material, { roughness: 0.12, clearcoat: 0.9, transmission: 0.8 });
+    const snapshot = cloneMaterialForProjectSnapshot(material) as THREE.MeshPhysicalMaterial;
+    expect(snapshot.roughness).toBe(0.78);
+    expect(snapshot.metalness).toBe(0.15);
+    expect(snapshot.clearcoat).toBe(0.22);
+    expect(snapshot.transmission).toBe(0.05);
+    expect(material.roughness).toBe(0.12);
+    expect(material.clearcoat).toBe(0.9);
+    expect(material.transmission).toBe(0.8);
+    snapshot.dispose();
+    material.dispose();
+  });
+
   it('applies and restores physical-only settings on MeshPhysicalMaterial', () => {
     const material = new THREE.MeshPhysicalMaterial({ clearcoat: 0.2, clearcoatRoughness: 0.4, transmission: 0.1, ior: 1.33, sheen: 0.25, iridescence: 0.15 });
     applyPBRMaterialOverrides(material, { clearcoat: 0.9, clearcoatRoughness: 0.1, transmission: 0.7, ior: 2.1, sheen: 0.8, iridescence: 0.6 });
