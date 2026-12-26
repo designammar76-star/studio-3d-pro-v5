@@ -15,6 +15,9 @@ export interface RenderStats {
   geometries: number;
   textures: number;
   objects: number;
+  frameTimeMs: number;
+  fps: number;
+  renderTimeMs: number;
 }
 
 interface EditorState {
@@ -96,7 +99,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   measureResult: null,
   measureHasStart: false,
   showStats: false,
-  renderStats: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, objects: 0 },
+  renderStats: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, objects: 0, frameTimeMs: 0, fps: 0, renderTimeMs: 0 },
   canUndo: false,
   canRedo: false,
   hasClipboard: false,
