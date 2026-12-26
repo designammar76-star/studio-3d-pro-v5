@@ -43,6 +43,7 @@ import type {
   UVMode,
   Vec3,
 } from '../../domain/scene/types';
+import type { S3DCameraState } from '../../domain/project/schema';
 import { buildTemplateObject } from '../adapters/TemplateFactory';
 import { buildVehicleRig, type VehicleRig } from '../adapters/VehicleFactory';
 import { createProceduralMaterial } from '../materials/ProceduralMaterials';
@@ -1336,7 +1337,17 @@ export class StudioEngine {
     this.createObjectForEntity(entity);
   }
 
-  addImportedObject(id: string, object: THREE.Object3D): void {
+  addImportedObject(id: string, object: THREE.Object3D, entity?: SceneEntity): void {
+    this.removeObjectOnly(id);
+    if (entity) {
+      this.entitySnapshots.set(id, entity);
+      if (entity.pbr && Object.keys(entity.pbr).length > 0) this.pbrOverridesByEntity.set(id, entity.pbr);
+      else this.pbrOverridesByEntity.delete(id);
+      object.visible = entity.visible;
+      this.applyTransformToObject(object, entity.transform);
+    }
+    const pbr = entity?.pbr ?? this.pbrOverridesByEntity.get(id);
+    if (pbr) applyPBROverridesToObject(object, pbr);
     object.traverse((child) => {
       child.userData.entityId = id;
       if (child instanceof THREE.Mesh) {
@@ -1351,8 +1362,6 @@ export class StudioEngine {
         }
       }
     });
-    const pbr = this.pbrOverridesByEntity.get(id);
-    if (pbr) applyPBROverridesToObject(object, pbr);
     this.contentRoot.add(object);
     this.objects.set(id, object);
   }
@@ -1660,6 +1669,55 @@ export class StudioEngine {
       this.orbit.target.set(preset.target[0], preset.target[1], preset.target[2]);
       this.orbit.update();
     }
+  }
+
+  getEntitySnapshotForExport(id: string): THREE.Object3D | null {
+    const source = this.objects.get(id);
+    if (!source) return null;
+    const clone = source.clone(true);
+    clone.position.set(0, 0, 0);
+    clone.rotation.set(0, 0, 0);
+    clone.scale.set(1, 1, 1);
+
+    // In 2D blueprint mode, export the original materials instead of the viewport wireframe override.
+    const sourceMeshes: THREE.Mesh[] = [];
+    const cloneMeshes: THREE.Mesh[] = [];
+    source.traverse((child) => { if (child instanceof THREE.Mesh) sourceMeshes.push(child); });
+    clone.traverse((child) => { if (child instanceof THREE.Mesh) cloneMeshes.push(child); });
+    for (let index = 0; index < Math.min(sourceMeshes.length, cloneMeshes.length); index += 1) {
+      const originalMaterial = this.blueprintOverrides.get(sourceMeshes[index]);
+      if (originalMaterial) cloneMeshes[index].material = originalMaterial;
+    }
+
+    clone.updateMatrixWorld(true);
+    return clone;
+  }
+
+  getCameraState(): S3DCameraState {
+    const target = this.orbit?.target ?? new THREE.Vector3(0, 0, 0);
+    return {
+      position: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      target: [target.x, target.y, target.z],
+      zoom: this.camera.zoom,
+      fov: this.camera.fov,
+    };
+  }
+
+  setCameraState(state: S3DCameraState): void {
+    this.camera.position.fromArray(state.position);
+    if (this.orbit) {
+      this.orbit.target.fromArray(state.target);
+      this.orbit.update();
+    } else {
+      this.camera.lookAt(new THREE.Vector3(...state.target));
+    }
+    if (typeof state.zoom === 'number' && Number.isFinite(state.zoom)) {
+      this.camera.zoom = THREE.MathUtils.clamp(state.zoom, 0.1, 8);
+    }
+    if (typeof state.fov === 'number' && Number.isFinite(state.fov)) {
+      this.camera.fov = THREE.MathUtils.clamp(state.fov, 15, 100);
+    }
+    this.camera.updateProjectionMatrix();
   }
 
   getExportRoot(): THREE.Object3D {

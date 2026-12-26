@@ -48,6 +48,13 @@ export class ProjectAssetStore {
     this.assets.delete(id);
   }
 
+  retainKind(kind: S3DAssetKind, keepIds: Iterable<string>): void {
+    const keep = new Set(keepIds);
+    for (const [id, asset] of this.assets) {
+      if (asset.kind === kind && !keep.has(id)) this.assets.delete(id);
+    }
+  }
+
   clear(): void {
     this.assets.clear();
   }

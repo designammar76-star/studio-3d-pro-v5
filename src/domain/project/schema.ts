@@ -4,7 +4,7 @@ import type { LightingPresetId, ColorGradeSettings } from '../lighting/presets';
 export const S3D_FORMAT_VERSION = '2.0.0';
 export const S3D_SCHEMA_VERSION = 2 as const;
 
-export interface S3DCameraState { position: Vec3; target: Vec3; }
+export interface S3DCameraState { position: Vec3; target: Vec3; zoom?: number; fov?: number; }
 export interface S3DLightingState {
   keyLightIntensity: number;
   hemisphereIntensity: number;

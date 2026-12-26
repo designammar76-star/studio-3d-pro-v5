@@ -5,6 +5,7 @@ import {
 } from '../../domain/city/CityMath';
 import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
 import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
+import { S3D_SCHEMA_VERSION, migrateS3DSceneFile, type S3DAssetFile, type S3DAssetKind, type S3DSceneFile } from '../../domain/project/schema';
 import { unitToMeters, type MeasurementUnit } from '../../domain/geometry/SnapMath';
 import {
   CAMERA_PRESETS,
@@ -39,8 +40,9 @@ import {
   loadAutosave,
   packProjectToS3D,
   saveAutosave,
-  unpackProjectFromS3D,
+  unpackProjectBundleFromS3D,
 } from '../../infrastructure/storage/ProjectStorage';
+import { ProjectAssetStore } from '../../infrastructure/storage/ProjectAssetStore';
 import type { VehicleType } from '../../domain/physics/VehiclePhysics';
 import { useEditorStore, type TransformMode, type ViewMode, type WeatherMode } from '../../stores/editor.store';
 import { useSceneStore } from '../../stores/scene.store';
@@ -50,6 +52,8 @@ let seq = 1;
 
 export class SceneController {
   private engine: StudioEngine | null = null;
+  private readonly projectAssets = new ProjectAssetStore();
+  private environmentAssetId: string | undefined;
   private readonly history = new HistoryStack(100);
   private clipboard: SceneEntity | null = null;
   private pasteSeq = 0;
@@ -92,6 +96,36 @@ export class SceneController {
   private addEntityInternal(entity: SceneEntity): void {
     useSceneStore.getState().addEntity(entity);
     this.engine?.addEntity(entity);
+
+    if (entity.modelAssetId && this.engine) {
+      const file = this.projectAssets.getFile(entity.modelAssetId);
+      if (file) {
+        void loadModelFromFile(file).then((object) => {
+          if (!useSceneStore.getState().entities[entity.id] || !this.engine) {
+            object.traverse((child) => {
+              if (child instanceof THREE.Mesh) {
+                child.geometry.dispose();
+                const materials = Array.isArray(child.material) ? child.material : [child.material];
+                materials.forEach((material) => material.dispose());
+              }
+            });
+            return;
+          }
+          this.engine.addImportedObject(entity.id, object, entity);
+        }).catch((error) => console.error('Failed to restore duplicated model asset:', error));
+      }
+    } else if (entity.materialPreset) {
+      this.engine?.applyMaterialPreset(entity.id, entity.materialPreset);
+    }
+
+    if (entity.customTextureAssetId && !entity.modelAssetId && this.engine) {
+      const textureFile = this.projectAssets.getFile(entity.customTextureAssetId);
+      if (textureFile) {
+        void this.engine.applyCustomTexture(entity.id, textureFile, entity.uvMode ?? 'tile', entity.uvRepeat ?? 2)
+          .catch((error) => console.error('Failed to restore duplicated custom texture:', error));
+      }
+    }
+
     useEditorStore.getState().selectEntity(entity.id, false);
     this.engine?.setSelectedEntity(entity.id);
   }
@@ -604,6 +638,7 @@ export class SceneController {
   async importModelFile(file: File): Promise<SceneEntity | null> {
     if (!this.engine) return null;
     const obj = await loadModelFromFile(file);
+    const modelAssetId = this.projectAssets.addFile(file, 'model');
     const id = `imported-${seq++}`;
     const entity: SceneEntity = {
       id,
@@ -613,11 +648,12 @@ export class SceneController {
       color: '#cbd5e1',
       uvMode: 'tile',
       uvRepeat: 1,
+      modelAssetId,
       visible: true,
       transform: createDefaultTransform(0, 0, 0),
     };
     useSceneStore.getState().addEntity(entity);
-    this.engine.addImportedObject(id, obj);
+    this.engine.addImportedObject(id, obj, entity);
     useEditorStore.getState().selectEntity(id, false);
     this.engine.setSelectedEntity(id);
     if (useEditorStore.getState().viewMode !== 'fpv') {
@@ -645,6 +681,10 @@ export class SceneController {
     const uvMode = entity?.uvMode ?? 'tile';
     const uvRepeat = entity?.uvRepeat ?? 2;
     await this.engine.applyCustomTexture(id, file, uvMode, uvRepeat);
+    const assetId = this.projectAssets.addFile(file, 'texture');
+    if (entity) {
+      useSceneStore.getState().addEntity({ ...entity, customTextureAssetId: assetId });
+    }
   }
 
   setSelectedUVMapping(uvMode: UVMode, uvRepeat: number): void {
@@ -723,6 +763,7 @@ export class SceneController {
     if (!this.engine) return;
     const tex = await loadHDRFromFile(file);
     this.engine.setEnvironmentHDR(tex);
+    this.environmentAssetId = this.projectAssets.addFile(file, 'environment');
   }
 
   async exportAs(format: 'glb' | 'obj' | 'stl' | 'fbx' | 'png'): Promise<string> {
@@ -738,51 +779,158 @@ export class SceneController {
     return saveAndShareBlob(blob, filename, false);
   }
 
-  async saveProjectLocal(name = 'StudioProject'): Promise<void> {
+  private async buildProjectSnapshot(name: string): Promise<{ scene: S3DSceneFile; assets: S3DAssetFile[] }> {
+    if (!this.engine) throw new Error('المحرك غير جاهز لحفظ المشروع.');
+
     const st = useSceneStore.getState();
-    const entities = st.entityOrder.map((id) => st.entities[id]).filter(Boolean);
-    await saveAutosave(name, {
-      schemaVersion: 1,
+    const currentEntities = st.entityOrder.map((id) => st.entities[id]).filter(Boolean);
+    const entities: SceneEntity[] = [];
+    const modelAssetIds: string[] = [];
+
+    for (const entity of currentEntities) {
+      if (entity.category === 'imported') {
+        const snapshot = this.engine.getEntitySnapshotForExport(entity.id);
+        if (!snapshot) throw new Error(`تعذر التقاط المجسم المستورد: ${entity.name}`);
+        const blob = await exportSceneToGLB(snapshot);
+        const filename = `${entity.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'model'}.glb`;
+        const modelAssetId = this.projectAssets.addBlob(blob, filename, 'model', 'model/gltf-binary');
+        modelAssetIds.push(modelAssetId);
+        entities.push({ ...entity, modelAssetId });
+      } else {
+        entities.push(entity);
+      }
+    }
+
+    // Drop stale model snapshots only after every current model has been exported successfully.
+    this.projectAssets.retainKind('model', modelAssetIds);
+
+    for (const entity of entities) {
+      if (entity.modelAssetId && !this.projectAssets.has(entity.modelAssetId)) {
+        throw new Error(`ملف المجسم ${entity.name} غير موجود في مخزن المشروع.`);
+      }
+      if (entity.customTextureAssetId && !this.projectAssets.has(entity.customTextureAssetId)) {
+        throw new Error(`ملف الإكساء المرتبط بـ ${entity.name} غير موجود.`);
+      }
+    }
+    if (this.environmentAssetId && !this.projectAssets.has(this.environmentAssetId)) {
+      throw new Error('ملف بيئة HDR المرتبط بالمشروع غير موجود.');
+    }
+
+    const scene: S3DSceneFile = {
+      schemaVersion: S3D_SCHEMA_VERSION,
       lightingPreset: this.lightingPreset,
       exposure: this.exposure,
       entities,
-    });
+      colorGrade: { ...this.colorGrade },
+      lighting: { ...this.lightingControls },
+      camera: this.engine.getCameraState(),
+      environmentAssetId: this.environmentAssetId,
+    };
+    return { scene, assets: await this.projectAssets.snapshot() };
+  }
+
+  async saveProjectLocal(name = 'StudioProject'): Promise<void> {
+    const bundle = await this.buildProjectSnapshot(name);
+    await saveAutosave(name, bundle.scene, bundle.assets);
   }
 
   async loadProjectLocal(): Promise<number> {
-    const rec = await loadAutosave();
-    if (!rec) return 0;
-    this.restoreSceneFile(rec.scene);
-    return rec.scene.entities.length;
+    const record = await loadAutosave();
+    if (!record) return 0;
+    const scene = migrateS3DSceneFile(record.scene);
+    if (!scene) throw new Error('بيانات الحفظ المحلي غير متوافقة.');
+    await this.restoreSceneFile(scene, record.assets ?? []);
+    return scene.entities.length;
   }
 
   async exportS3D(name = 'StudioProject'): Promise<string> {
-    const st = useSceneStore.getState();
-    const entities = st.entityOrder.map((id) => st.entities[id]).filter(Boolean);
-    const blob = packProjectToS3D(name, {
-      schemaVersion: 1,
-      lightingPreset: this.lightingPreset,
-      exposure: this.exposure,
-      entities,
-    });
+    const bundle = await this.buildProjectSnapshot(name);
+    const blob = packProjectToS3D(name, bundle.scene, bundle.assets);
     const filename = buildExportFilename(name, 's3d');
     return saveAndShareBlob(blob, filename, true);
   }
 
   async importS3D(file: File): Promise<number> {
-    const scene = await unpackProjectFromS3D(file);
-    this.restoreSceneFile(scene);
+    const bundle = await unpackProjectBundleFromS3D(file);
+    const scene = migrateS3DSceneFile(bundle.scene);
+    if (!scene) throw new Error('ملف .s3d لا يحتوي على بيانات مشهد صالحة.');
+    await this.restoreSceneFile(scene, bundle.assets);
     return scene.entities.length;
   }
 
-  private restoreSceneFile(scene: { lightingPreset: LightingPresetId; exposure: number; entities: SceneEntity[] }): void {
+  private async restoreSceneFile(scene: S3DSceneFile, assets: S3DAssetFile[]): Promise<void> {
+    if (!this.engine) throw new Error('المحرك غير جاهز لاستعادة المشروع.');
+
+    // Validate every reference and decode assets before touching the active scene.
+    const incomingStore = new ProjectAssetStore();
+    incomingStore.replace(assets);
+    const modelObjects = new Map<string, THREE.Object3D>();
+
+    for (const entity of scene.entities) {
+      if (entity.modelAssetId) {
+        const modelFile = incomingStore.getFile(entity.modelAssetId);
+        if (!modelFile) throw new Error(`ملف المجسم ${entity.name} غير موجود في المشروع.`);
+        modelObjects.set(entity.id, await loadModelFromFile(modelFile));
+      }
+      if (entity.customTextureAssetId && !incomingStore.has(entity.customTextureAssetId)) {
+        throw new Error(`ملف الإكساء الخاص بـ ${entity.name} مفقود.`);
+      }
+    }
+
+    let environmentTexture: THREE.DataTexture | null = null;
+    if (scene.environmentAssetId) {
+      const environmentFile = incomingStore.getFile(scene.environmentAssetId);
+      if (!environmentFile) throw new Error('ملف بيئة HDR غير موجود في المشروع.');
+      environmentTexture = await loadHDRFromFile(environmentFile);
+    }
+
+    this.projectAssets.replace(assets);
+    this.environmentAssetId = scene.environmentAssetId;
+
     this.history.clear();
     useSceneStore.getState().clear();
-    this.engine?.clearScene();
+    this.engine.clearScene();
+    this.engine.clearEnvironmentHDR();
+
     this.applyLightingPreset(scene.lightingPreset);
-    this.setExposure(scene.exposure);
+    this.setColorGrade(scene.colorGrade ?? COLOR_GRADE_PRESETS.natural.settings);
+
+    if (scene.lighting) {
+      const finiteOr = (value: number, fallback: number) => Number.isFinite(value) ? value : fallback;
+      this.lightingControls = {
+        keyLightIntensity: finiteOr(scene.lighting.keyLightIntensity, LIGHTING_PRESETS[0].keyIntensity),
+        hemisphereIntensity: finiteOr(scene.lighting.hemisphereIntensity, LIGHTING_PRESETS[0].hemiIntensity),
+        rimLightIntensity: finiteOr(scene.lighting.rimLightIntensity, LIGHTING_PRESETS[0].rimIntensity),
+        environmentIntensity: finiteOr(scene.lighting.environmentIntensity, 1),
+        environmentRotation: finiteOr(scene.lighting.environmentRotation, 0),
+      };
+      this.syncLightingControls();
+    }
+
+    if (environmentTexture) this.engine.setEnvironmentHDR(environmentTexture);
+
     for (const entity of scene.entities) {
-      this.addEntityInternal(entity);
+      useSceneStore.getState().addEntity(entity);
+      const modelObject = modelObjects.get(entity.id);
+      if (modelObject) {
+        this.engine.addImportedObject(entity.id, modelObject, entity);
+      } else {
+        this.engine.addEntity(entity);
+        if (entity.materialPreset) this.engine.applyMaterialPreset(entity.id, entity.materialPreset);
+        if (entity.customTextureAssetId) {
+          const textureFile = this.projectAssets.getFile(entity.customTextureAssetId);
+          if (textureFile) {
+            await this.engine.applyCustomTexture(entity.id, textureFile, entity.uvMode ?? 'tile', entity.uvRepeat ?? 2);
+          }
+        }
+      }
+    }
+
+    if (scene.camera) this.engine.setCameraState(scene.camera);
+    const lastEntity = scene.entities[scene.entities.length - 1];
+    if (lastEntity) {
+      useEditorStore.getState().selectEntity(lastEntity.id, false);
+      this.engine.setSelectedEntity(lastEntity.id);
     }
     this.syncHistoryFlags();
   }
