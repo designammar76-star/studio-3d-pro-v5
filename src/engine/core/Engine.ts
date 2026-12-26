@@ -49,7 +49,7 @@ import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
 import { FrameMetrics } from '../diagnostics/FrameMetrics';
 import { ColorGradePass } from '../postprocessing/ColorGradePass';
-import type { PBRMaterialOverrides, PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
+import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
 import { applyPBRMaterialOverrides, applyPBROverridesToObject, summarizePBRMaterialSettings } from '../materials/PBRMaterialApplicator';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
