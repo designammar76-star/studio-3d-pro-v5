@@ -30,6 +30,19 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Dependency vulnerability audit (report only)
+        run: |
+          npm audit --json > npm-audit-report.json || true
+          node -e "const fs=require('node:fs'); const r=JSON.parse(fs.readFileSync('npm-audit-report.json','utf8')); console.log('Dependency audit:', JSON.stringify(r.metadata?.vulnerabilities ?? {})); for (const [name, item] of Object.entries(r.vulnerabilities ?? {})) console.log(name + ': severity=' + item.severity + ', direct=' + item.isDirect + ', fixAvailable=' + JSON.stringify(item.fixAvailable));"
+
+      - name: Upload dependency audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio3d-dependency-audit
+          path: npm-audit-report.json
+          if-no-files-found: ignore
+
       - name: TypeScript typecheck
         run: npm run typecheck
 

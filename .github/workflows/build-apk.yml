@@ -2,7 +2,14 @@ name: Build Studio 3D Pro v5.8 APK
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, "feat/**" ]
+    paths:
+      - "src/**"
+      - "android/**"
+      - "capacitor.config.*"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/build-apk.yml"
   workflow_dispatch:
 
 jobs:
