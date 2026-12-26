@@ -850,7 +850,7 @@ export class SceneController {
   }
 
   async exportS3D(name = 'StudioProject'): Promise<string> {
-    const bundle = await this.buildProjectSnapshot(name);
+    const bundle = await this.buildProjectSnapshot();
     const blob = packProjectToS3D(name, bundle.scene, bundle.assets);
     const filename = buildExportFilename(name, 's3d');
     return saveAndShareBlob(blob, filename, true);
