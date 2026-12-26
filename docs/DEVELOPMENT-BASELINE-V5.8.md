@@ -61,6 +61,12 @@ The v5.8 release workflow #8 completed successfully. The recorded run reports 9 
 - Improve RTL/LTR, touch targets, responsive layouts, and loading/error states.
 - Verify file access, lifecycle, import/export, and APK behavior on physical Android devices.
 
+
+## E2 implementation note — renderer-owned color grading
+
+The first E2 slice replaces viewport-wide CSS filtering with a Three.js post-processing chain:
+`RenderPass → ColorGradePass → OutputPass`. Exposure remains in the renderer's tone-mapping stage; brightness, contrast, saturation, hue rotation, sepia, temperature, and tint are applied by a dedicated shader before final output conversion. The intermediate target prefers HalfFloat when `EXT_color_buffer_float` is available and falls back to UnsignedByte otherwise. Existing color-grade preset IDs and lighting presets are retained. The color-grade settings are normalized before use, and the floating-point path must still be validated on representative Android GPUs.
+
 ## Required quality gates
 
 Every implementation slice must:

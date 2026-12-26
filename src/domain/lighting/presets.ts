@@ -47,13 +47,38 @@ export interface ColorGradeSettings {
   brightness: number;
   hueRotate: number;
   sepia: number;
+  /** Warm/cool white-balance adjustment, normalized to [-1, 1]. */
+  temperature: number;
+  /** Green/magenta tint adjustment, normalized to [-1, 1]. */
+  tint: number;
+}
+
+const clampGradeValue = (value: number | undefined, fallback: number, min: number, max: number): number => {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+};
+
+/** Normalizes persisted/UI grade values before passing them to the renderer. */
+export function normalizeColorGradeSettings(
+  settings: Partial<ColorGradeSettings> = {}
+): ColorGradeSettings {
+  return {
+    exposure: clampGradeValue(settings.exposure, 1, 0.1, 4),
+    contrast: clampGradeValue(settings.contrast, 1, 0, 2),
+    saturation: clampGradeValue(settings.saturation, 1, 0, 2),
+    brightness: clampGradeValue(settings.brightness, 1, 0, 2),
+    hueRotate: clampGradeValue(settings.hueRotate, 0, -180, 180),
+    sepia: clampGradeValue(settings.sepia, 0, 0, 1),
+    temperature: clampGradeValue(settings.temperature, 0, -1, 1),
+    tint: clampGradeValue(settings.tint, 0, -1, 1),
+  };
 }
 
 export const COLOR_GRADE_PRESETS: Record<ColorGradeId, { label: string; settings: ColorGradeSettings }> = {
-  natural: { label: 'طبيعي', settings: { exposure: 1.0, contrast: 1.0, saturation: 1.0, brightness: 1.0, hueRotate: 0, sepia: 0 } },
-  cinema:  { label: 'سينمائي', settings: { exposure: 1.05, contrast: 1.18, saturation: 0.9, brightness: 0.96, hueRotate: -6, sepia: 0.14 } },
-  vivid:   { label: 'زاهي', settings: { exposure: 1.1, contrast: 1.14, saturation: 1.42, brightness: 1.04, hueRotate: 0, sepia: 0 } },
-  mono:    { label: 'أحادي', settings: { exposure: 1.02, contrast: 1.25, saturation: 0.0, brightness: 1.0, hueRotate: 0, sepia: 0.04 } },
+  natural: { label: 'طبيعي', settings: { exposure: 1.0, contrast: 1.0, saturation: 1.0, brightness: 1.0, hueRotate: 0, sepia: 0, temperature: 0, tint: 0 } },
+  cinema:  { label: 'سينمائي', settings: { exposure: 1.05, contrast: 1.18, saturation: 0.9, brightness: 0.96, hueRotate: -6, sepia: 0.14, temperature: 0.18, tint: 0.04 } },
+  vivid:   { label: 'زاهي', settings: { exposure: 1.1, contrast: 1.14, saturation: 1.42, brightness: 1.04, hueRotate: 0, sepia: 0, temperature: 0.02, tint: 0 } },
+  mono:    { label: 'أحادي', settings: { exposure: 1.02, contrast: 1.25, saturation: 0.0, brightness: 1.0, hueRotate: 0, sepia: 0.04, temperature: 0, tint: 0 } },
 };
 
 export type CameraPresetId = 'hero' | 'front' | 'side' | 'rear' | 'top';

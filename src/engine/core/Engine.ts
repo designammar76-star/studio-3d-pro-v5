@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   buildMeasureResult,
   computeBoundingDimensions,
@@ -14,7 +17,12 @@ import {
   type AABB,
   type SnapGuide,
 } from '../../domain/geometry/SnapMath';
-import type { CameraPreset, LightingPreset } from '../../domain/lighting/presets';
+import {
+  normalizeColorGradeSettings,
+  type CameraPreset,
+  type ColorGradeSettings,
+  type LightingPreset,
+} from '../../domain/lighting/presets';
 import {
   VEHICLE_SPECS,
   createVehicleState,
@@ -40,6 +48,7 @@ import { buildVehicleRig, type VehicleRig } from '../adapters/VehicleFactory';
 import { createProceduralMaterial } from '../materials/ProceduralMaterials';
 import { ResourceRegistry } from '../resources/ResourceRegistry';
 import { FrameMetrics } from '../diagnostics/FrameMetrics';
+import { ColorGradePass } from '../postprocessing/ColorGradePass';
 
 export type EngineViewMode = '2d' | '3d' | 'fpv';
 export type EngineWeatherMode = 'sunny' | 'cloudy' | 'rainy';
@@ -120,6 +129,10 @@ export class StudioEngine {
   private readonly registry = new ResourceRegistry();
 
   private renderer: THREE.WebGLRenderer | null = null;
+  private composer: EffectComposer | null = null;
+  private scenePass: RenderPass | null = null;
+  private colorGradePass: ColorGradePass | null = null;
+  private outputPass: OutputPass | null = null;
   private pmrem: THREE.PMREMGenerator | null = null;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private scene: THREE.Scene;
@@ -407,6 +420,28 @@ export class StudioEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
+    // Keep renderer statistics aggregated across the scene and post-processing passes.
+    this.renderer.info.autoReset = false;
+
+    // Prefer a floating-point linear-light target when the device exposes renderable float textures.
+    const supportsFloatColorBuffer = this.renderer.extensions.has('EXT_color_buffer_float');
+    const colorTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: supportsFloatColorBuffer ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+    colorTarget.texture.generateMipmaps = false;
+
+    this.composer = new EffectComposer(this.renderer, colorTarget);
+    this.scenePass = new RenderPass(this.scene, this.camera);
+    this.colorGradePass = new ColorGradePass();
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.scenePass);
+    this.composer.addPass(this.colorGradePass);
+    this.composer.addPass(this.outputPass);
 
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.pmrem.compileEquirectangularShader();
@@ -1519,11 +1554,21 @@ export class StudioEngine {
     if (this.viewMode === '3d') {
       this.scene.background = new THREE.Color(preset.background);
     }
-    if (this.renderer) this.renderer.toneMappingExposure = preset.exposure;
+    this.setExposure(preset.exposure);
   }
 
   setExposure(exposure: number): void {
-    if (this.renderer) this.renderer.toneMappingExposure = exposure;
+    if (!this.renderer) return;
+    const safeExposure = Number.isFinite(exposure)
+      ? THREE.MathUtils.clamp(exposure, 0.1, 4)
+      : 1;
+    this.renderer.toneMappingExposure = safeExposure;
+  }
+
+  setColorGrade(settings: ColorGradeSettings): void {
+    const normalized = normalizeColorGradeSettings(settings);
+    this.setExposure(normalized.exposure);
+    this.colorGradePass?.setSettings(normalized);
   }
 
   setEnvironmentHDR(texture: THREE.DataTexture): void {
@@ -1565,6 +1610,8 @@ export class StudioEngine {
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
+    this.composer?.setPixelRatio(dpr);
+    this.composer?.setSize(width, height);
     const aspect = width / height;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -1657,8 +1704,15 @@ export class StudioEngine {
       }
 
       const activeCam = this.viewMode === '2d' ? this.orthoCamera : this.camera;
-      if (this.renderer) {
+      if (this.renderer && this.composer && this.scenePass) {
         const renderStartedAt = performance.now();
+        this.scenePass.camera = activeCam;
+        this.renderer.info.reset();
+        this.composer.render(dt);
+        this.lastRenderTimeMs = Math.max(0, performance.now() - renderStartedAt);
+      } else if (this.renderer) {
+        const renderStartedAt = performance.now();
+        this.renderer.info.reset();
         this.renderer.render(this.scene, activeCam);
         this.lastRenderTimeMs = Math.max(0, performance.now() - renderStartedAt);
       }
@@ -1707,6 +1761,13 @@ export class StudioEngine {
     this.transformGizmo?.detach();
     this.transformGizmo?.dispose();
     this.orbit?.dispose();
+    this.composer?.dispose();
+    this.colorGradePass?.dispose();
+    this.outputPass?.dispose();
+    this.composer = null;
+    this.scenePass = null;
+    this.colorGradePass = null;
+    this.outputPass = null;
     this.objects.clear();
     this.animatedTextures.clear();
     this.entitySnapshots.clear();

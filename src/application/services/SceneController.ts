@@ -5,7 +5,15 @@ import {
 } from '../../domain/city/CityMath';
 import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
 import { unitToMeters, type MeasurementUnit } from '../../domain/geometry/SnapMath';
-import { CAMERA_PRESETS, LIGHTING_PRESETS, type CameraPresetId, type LightingPresetId } from '../../domain/lighting/presets';
+import {
+  CAMERA_PRESETS,
+  COLOR_GRADE_PRESETS,
+  LIGHTING_PRESETS,
+  normalizeColorGradeSettings,
+  type CameraPresetId,
+  type ColorGradeSettings,
+  type LightingPresetId,
+} from '../../domain/lighting/presets';
 import {
   cloneTransform,
   createDefaultTransform,
@@ -46,6 +54,7 @@ export class SceneController {
   private pasteSeq = 0;
   private lightingPreset: LightingPresetId = 'studio';
   private exposure = 1.0;
+  private colorGrade: ColorGradeSettings = { ...COLOR_GRADE_PRESETS.natural.settings };
 
   attachEngine(engine: StudioEngine | null): void {
     this.engine = engine;
@@ -63,6 +72,7 @@ export class SceneController {
       engine.setViewMode(ed.viewMode);
       const preset = LIGHTING_PRESETS.find((p) => p.id === this.lightingPreset) ?? LIGHTING_PRESETS[0];
       engine.applyLightingPreset(preset);
+      engine.setColorGrade(this.colorGrade);
     }
   }
 
@@ -473,12 +483,21 @@ export class SceneController {
     if (!preset) return;
     this.lightingPreset = id;
     this.exposure = preset.exposure;
+    this.colorGrade = normalizeColorGradeSettings({ ...this.colorGrade, exposure: preset.exposure });
     this.engine?.applyLightingPreset(preset);
+    this.engine?.setColorGrade(this.colorGrade);
   }
 
   setExposure(val: number): void {
-    this.exposure = val;
-    this.engine?.setExposure(val);
+    this.colorGrade = normalizeColorGradeSettings({ ...this.colorGrade, exposure: val });
+    this.exposure = this.colorGrade.exposure;
+    this.engine?.setColorGrade(this.colorGrade);
+  }
+
+  setColorGrade(settings: ColorGradeSettings): void {
+    this.colorGrade = normalizeColorGradeSettings(settings);
+    this.exposure = this.colorGrade.exposure;
+    this.engine?.setColorGrade(this.colorGrade);
   }
 
   applyCameraPreset(id: CameraPresetId): void {

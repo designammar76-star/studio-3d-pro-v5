@@ -30,6 +30,7 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exploreMode, setExploreMode] = useState(false);
   const [grade, setGrade] = useState<ColorGradeSettings>(COLOR_GRADE_PRESETS.natural.settings);
+  const gradeRef = useRef(grade);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [savedFiles, setSavedFiles] = useState<SavedModelFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
@@ -119,12 +120,18 @@ export function App() {
 
   const applyGradePreset = (id: ColorGradeId) => {
     const next = COLOR_GRADE_PRESETS[id].settings;
+    gradeRef.current = next;
     setGrade(next);
-    sceneController.setExposure(next.exposure);
-    notify(`فلتر: ${COLOR_GRADE_PRESETS[id].label}`);
+    sceneController.setColorGrade(next);
+    notify(`تدرج الألوان: ${COLOR_GRADE_PRESETS[id].label}`);
   };
 
-  const canvasFilter = `brightness(${grade.brightness}) contrast(${grade.contrast}) saturate(${grade.saturation}) hue-rotate(${grade.hueRotate}deg) sepia(${grade.sepia})`;
+  const updateGrade = (patch: Partial<ColorGradeSettings>) => {
+    const next = { ...gradeRef.current, ...patch };
+    gradeRef.current = next;
+    setGrade(next);
+    sceneController.setColorGrade(next);
+  };
   const visibleTemplates = TEMPLATE_CATALOG.filter((t) => t.category === activeCategory);
   const selectedDims = selectedId ? sceneController.getSelectedDimensions() : null;
   const currentUvMode = selected?.uvMode ?? 'tile';
@@ -253,7 +260,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="viewport-wrap" style={{ filter: canvasFilter }}>
+      <main className="viewport-wrap">
         <Viewport />
         {contextStatus !== 'active' && (
           <div className="status-banner">{errorMessage ?? 'مشكلة في عرض WebGL2'}</div>
@@ -700,7 +707,7 @@ export function App() {
         {tab === 'lighting' && (
           <div className="rail">
             {LIGHTING_PRESETS.map((p) => (
-              <button key={p.id} className="chip" onClick={() => { sceneController.applyLightingPreset(p.id); notify(`إضاءة: ${p.label}`); }}>
+              <button key={p.id} className="chip" onClick={() => { sceneController.applyLightingPreset(p.id); updateGrade({ exposure: p.exposure }); notify(`إضاءة: ${p.label}`); }}>
                 {p.label}
               </button>
             ))}
@@ -715,25 +722,35 @@ export function App() {
               <span>تعريض</span>
               <input
                 type="range" min="0.4" max="2.2" step="0.05" value={grade.exposure}
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value);
-                  setGrade((g) => ({ ...g, exposure: v }));
-                  sceneController.setExposure(v);
-                }}
+                onChange={(e) => updateGrade({ exposure: parseFloat(e.target.value) })}
               />
             </label>
             <label className="slider-wrap">
               <span>تباين</span>
               <input
                 type="range" min="0.6" max="1.8" step="0.05" value={grade.contrast}
-                onChange={(e) => setGrade((g) => ({ ...g, contrast: parseFloat(e.target.value) }))}
+                onChange={(e) => updateGrade({ contrast: parseFloat(e.target.value) })}
               />
             </label>
             <label className="slider-wrap">
               <span>تشبع</span>
               <input
                 type="range" min="0.0" max="2.0" step="0.05" value={grade.saturation}
-                onChange={(e) => setGrade((g) => ({ ...g, saturation: parseFloat(e.target.value) }))}
+                onChange={(e) => updateGrade({ saturation: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>حرارة اللون</span>
+              <input
+                type="range" min="-1" max="1" step="0.05" value={grade.temperature}
+                onChange={(e) => updateGrade({ temperature: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>الصبغة (أخضر / أرجواني)</span>
+              <input
+                type="range" min="-1" max="1" step="0.05" value={grade.tint}
+                onChange={(e) => updateGrade({ tint: parseFloat(e.target.value) })}
               />
             </label>
           </div>
