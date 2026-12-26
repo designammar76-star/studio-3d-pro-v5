@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import {
   computeSnappedRoadPosition,
   generateGridArray,
@@ -5,7 +6,7 @@ import {
 } from '../../domain/city/CityMath';
 import type { BoundingDimensions } from '../../domain/geometry/MeasureMath';
 import { normalizePBRMaterialOverrides, type PBRMaterialOverrides, type PBRMaterialSettings } from '../../domain/materials/PBRMaterial';
-import { S3D_SCHEMA_VERSION, migrateS3DSceneFile, type S3DAssetFile, type S3DAssetKind, type S3DSceneFile } from '../../domain/project/schema';
+import { S3D_SCHEMA_VERSION, migrateS3DSceneFile, type S3DAssetFile, type S3DSceneFile } from '../../domain/project/schema';
 import { unitToMeters, type MeasurementUnit } from '../../domain/geometry/SnapMath';
 import {
   CAMERA_PRESETS,
@@ -779,7 +780,7 @@ export class SceneController {
     return saveAndShareBlob(blob, filename, false);
   }
 
-  private async buildProjectSnapshot(name: string): Promise<{ scene: S3DSceneFile; assets: S3DAssetFile[] }> {
+  private async buildProjectSnapshot(): Promise<{ scene: S3DSceneFile; assets: S3DAssetFile[] }> {
     if (!this.engine) throw new Error('المحرك غير جاهز لحفظ المشروع.');
 
     const st = useSceneStore.getState();
@@ -803,6 +804,11 @@ export class SceneController {
 
     // Drop stale model snapshots only after every current model has been exported successfully.
     this.projectAssets.retainKind('model', modelAssetIds);
+    this.projectAssets.retainKind(
+      'texture',
+      entities.map((entity) => entity.customTextureAssetId).filter((id): id is string => Boolean(id))
+    );
+    this.projectAssets.retainKind('environment', this.environmentAssetId ? [this.environmentAssetId] : []);
 
     for (const entity of entities) {
       if (entity.modelAssetId && !this.projectAssets.has(entity.modelAssetId)) {
@@ -830,7 +836,7 @@ export class SceneController {
   }
 
   async saveProjectLocal(name = 'StudioProject'): Promise<void> {
-    const bundle = await this.buildProjectSnapshot(name);
+    const bundle = await this.buildProjectSnapshot();
     await saveAutosave(name, bundle.scene, bundle.assets);
   }
 
