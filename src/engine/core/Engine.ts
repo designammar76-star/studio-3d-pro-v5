@@ -64,6 +64,12 @@ export interface EngineRenderStats {
   geometries: number;
   textures: number;
   objects: number;
+  /** Average requestAnimationFrame interval over the most recent samples. */
+  frameTimeMs: number;
+  /** Approximate FPS derived from the same frame-interval window. */
+  fps: number;
+  /** CPU time spent issuing the most recent WebGL render call. */
+  renderTimeMs: number;
 }
 
 export interface ExtractedPart {
@@ -198,6 +204,8 @@ export class StudioEngine {
   private guideLineMat: THREE.LineBasicMaterial;
 
   private lastFrameMs = performance.now();
+  private readonly frameIntervalsMs: number[] = [];
+  private lastRenderTimeMs = 0;
   private rafId: number | null = null;
   private disposed = false;
   private contextLost = false;
@@ -1236,12 +1244,18 @@ export class StudioEngine {
 
   getStats(): EngineRenderStats {
     const info = this.renderer?.info;
+    const frameTimeMs = this.frameIntervalsMs.length > 0
+      ? this.frameIntervalsMs.reduce((sum, value) => sum + value, 0) / this.frameIntervalsMs.length
+      : 0;
     return {
       drawCalls: info?.render.calls ?? 0,
       triangles: info?.render.triangles ?? 0,
       geometries: info?.memory.geometries ?? 0,
       textures: info?.memory.textures ?? 0,
       objects: this.objects.size,
+      frameTimeMs,
+      fps: frameTimeMs > 0 ? 1000 / frameTimeMs : 0,
+      renderTimeMs: this.lastRenderTimeMs,
     };
   }
 
@@ -1573,8 +1587,13 @@ export class StudioEngine {
         this.rafId = null;
         return;
       }
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+      const frameIntervalMs = Math.max(0, now - this.lastFrameMs);
+      const dt = Math.min(0.05, Math.max(0.001, frameIntervalMs / 1000));
       this.lastFrameMs = now;
+      if (frameIntervalMs > 0) {
+        this.frameIntervalsMs.push(frameIntervalMs);
+        if (this.frameIntervalsMs.length > 60) this.frameIntervalsMs.shift();
+      }
 
       for (const tex of this.animatedTextures) {
         tex.offset.y = (tex.offset.y + 0.006) % 1;
@@ -1643,7 +1662,11 @@ export class StudioEngine {
       }
 
       const activeCam = this.viewMode === '2d' ? this.orthoCamera : this.camera;
-      this.renderer?.render(this.scene, activeCam);
+      if (this.renderer) {
+        const renderStartedAt = performance.now();
+        this.renderer.render(this.scene, activeCam);
+        this.lastRenderTimeMs = Math.max(0, performance.now() - renderStartedAt);
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
