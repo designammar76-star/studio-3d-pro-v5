@@ -55,12 +55,14 @@ export class ProjectAssetStore {
   replace(assets: S3DAssetFile[]): void {
     this.clear();
     for (const asset of assets) {
+      const copy = new Uint8Array(asset.data.byteLength);
+      copy.set(asset.data);
       this.assets.set(asset.id, {
         id: asset.id,
         kind: asset.kind,
         filename: asset.filename,
         mimeType: asset.mimeType,
-        blob: new Blob([asset.data], { type: asset.mimeType }),
+        blob: new Blob([copy.buffer], { type: asset.mimeType }),
       });
     }
   }

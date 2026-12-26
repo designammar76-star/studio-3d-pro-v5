@@ -270,7 +270,9 @@ export function packProjectToS3D(
   assets: S3DAssetFile[] = []
 ): Blob {
   const zipped = packProjectArchive(name, scene, assets);
-  return new Blob([zipped], { type: 'application/zip' });
+  const output = new Uint8Array(zipped.byteLength);
+  output.set(zipped);
+  return new Blob([output.buffer], { type: 'application/zip' });
 }
 
 export async function unpackProjectBundleFromS3D(file: File): Promise<S3DProjectBundle> {
