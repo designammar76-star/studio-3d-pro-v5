@@ -35,7 +35,8 @@ describe('ProjectAssetStore', () => {
     restored.replace(bundle);
     expect(restored.has(id)).toBe(true);
     expect(restored.getFile(id)?.name).toBe('asset.bin');
-    expect(await (await restored.getFile(id))?.arrayBuffer()).toBeDefined();
+    const restoredSnapshot = await restored.snapshot();
+    expect(Array.from(restoredSnapshot[0].data)).toEqual(Array.from(data));
   });
 
   it('retains only referenced assets of the selected kind', async () => {
