@@ -38,7 +38,7 @@ import type { PBRMaterialOverrides } from '../materials/PBRMaterial';
 
 export interface TransformData {
   position: Vec3;
-  rotation: Vec3; // radians
+  rotation: Vec3;
   scale: Vec3;
 }
 
@@ -53,16 +53,16 @@ export interface SceneEntity {
   uvRepeat?: number;
   /** Explicit scalar PBR overrides; unspecified fields retain imported material values. */
   pbr?: PBRMaterialOverrides;
+  /** Binary model snapshot stored in the enclosing .s3d project bundle. */
+  modelAssetId?: string;
+  /** Optional custom texture binary stored in the enclosing project bundle. */
+  customTextureAssetId?: string;
   visible: boolean;
   transform: TransformData;
 }
 
 export function createDefaultTransform(x = 0, y = 0, z = 0): TransformData {
-  return {
-    position: [x, y, z],
-    rotation: [0, 0, 0],
-    scale: [1, 1, 1],
-  };
+  return { position: [x, y, z], rotation: [0, 0, 0], scale: [1, 1, 1] };
 }
 
 export function cloneTransform(t: TransformData): TransformData {
