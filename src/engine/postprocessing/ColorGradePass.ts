@@ -1,9 +1,10 @@
-import { ShaderMaterial } from 'three';
+import { Matrix3, ShaderMaterial } from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import {
   normalizeColorGradeSettings,
   type ColorGradeSettings,
 } from '../../domain/lighting/presets';
+import { createWhiteBalanceMatrix } from '../../domain/lighting/WhiteBalance';
 
 const VERTEX_SHADER = `
   varying vec2 vUv;
@@ -18,8 +19,7 @@ const FRAGMENT_SHADER = `
   uniform float uBrightness;
   uniform float uContrast;
   uniform float uSaturation;
-  uniform float uTemperature;
-  uniform float uTint;
+  uniform mat3 uWhiteBalance;
   uniform float uHueRotate;
   uniform float uSepia;
   varying vec2 vUv;
@@ -46,14 +46,8 @@ const FRAGMENT_SHADER = `
     // Linear-light exposure is applied by OutputPass through renderer.toneMappingExposure.
     color *= uBrightness;
 
-    // Approximate RGB white-balance gains in the linear working space.
-    float temperature = clamp(uTemperature, -1.0, 1.0);
-    float tint = clamp(uTint, -1.0, 1.0);
-    color *= vec3(
-      1.0 + temperature * 0.10 + tint * 0.035,
-      1.0 - tint * 0.08,
-      1.0 - temperature * 0.10 + tint * 0.035
-    );
+    // Bradford chromatic adaptation, calculated from the selected CCT and tint.
+    color = uWhiteBalance * color;
 
     // Keep contrast centered around an 18% linear-light middle grey.
     color = (color - vec3(0.18)) * uContrast + vec3(0.18);
@@ -85,8 +79,7 @@ export class ColorGradePass extends ShaderPass {
         uBrightness: { value: 1 },
         uContrast: { value: 1 },
         uSaturation: { value: 1 },
-        uTemperature: { value: 0 },
-        uTint: { value: 0 },
+        uWhiteBalance: { value: new Matrix3() },
         uHueRotate: { value: 0 },
         uSepia: { value: 0 },
       },
@@ -104,8 +97,7 @@ export class ColorGradePass extends ShaderPass {
     this.uniforms.uBrightness.value = normalized.brightness;
     this.uniforms.uContrast.value = normalized.contrast;
     this.uniforms.uSaturation.value = normalized.saturation;
-    this.uniforms.uTemperature.value = normalized.temperature;
-    this.uniforms.uTint.value = normalized.tint;
+    this.uniforms.uWhiteBalance.value.fromArray(createWhiteBalanceMatrix(normalized.temperature, normalized.tint));
     this.uniforms.uHueRotate.value = normalized.hueRotate;
     this.uniforms.uSepia.value = normalized.sepia;
   }

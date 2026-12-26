@@ -1571,6 +1571,29 @@ export class StudioEngine {
     this.colorGradePass?.setSettings(normalized);
   }
 
+  setKeyLightIntensity(intensity: number): void {
+    this.keyLight.intensity = Number.isFinite(intensity) ? THREE.MathUtils.clamp(intensity, 0, 8) : 1.35;
+  }
+
+  setHemisphereLightIntensity(intensity: number): void {
+    this.hemiLight.intensity = Number.isFinite(intensity) ? THREE.MathUtils.clamp(intensity, 0, 4) : 0.8;
+  }
+
+  setRimLightIntensity(intensity: number): void {
+    this.rimLight.intensity = Number.isFinite(intensity) ? THREE.MathUtils.clamp(intensity, 0, 4) : 0.5;
+  }
+
+  setEnvironmentIntensity(intensity: number): void {
+    this.scene.environmentIntensity = Number.isFinite(intensity)
+      ? THREE.MathUtils.clamp(intensity, 0, 5)
+      : 1;
+  }
+
+  setEnvironmentRotation(degrees: number): void {
+    if (!Number.isFinite(degrees)) return;
+    this.scene.environmentRotation.set(0, THREE.MathUtils.degToRad(degrees), 0);
+  }
+
   setEnvironmentHDR(texture: THREE.DataTexture): void {
     if (!this.pmrem) return;
     if (this.envRenderTarget) this.envRenderTarget.dispose();

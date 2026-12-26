@@ -31,6 +31,14 @@ export function App() {
   const [exploreMode, setExploreMode] = useState(false);
   const [grade, setGrade] = useState<ColorGradeSettings>(COLOR_GRADE_PRESETS.natural.settings);
   const gradeRef = useRef(grade);
+  const [lightControls, setLightControls] = useState({
+    keyLightIntensity: LIGHTING_PRESETS[0].keyIntensity,
+    hemisphereIntensity: LIGHTING_PRESETS[0].hemiIntensity,
+    rimLightIntensity: LIGHTING_PRESETS[0].rimIntensity,
+    environmentIntensity: 1,
+    environmentRotation: 0,
+  });
+  const lightControlsRef = useRef(lightControls);
   const [modelsOpen, setModelsOpen] = useState(false);
   const [savedFiles, setSavedFiles] = useState<SavedModelFile[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
@@ -132,6 +140,17 @@ export function App() {
     setGrade(next);
     sceneController.setColorGrade(next);
   };
+  const updateLightingControls = (patch: Partial<typeof lightControls>) => {
+    const next = { ...lightControlsRef.current, ...patch };
+    lightControlsRef.current = next;
+    setLightControls(next);
+    sceneController.setKeyLightIntensity(next.keyLightIntensity);
+    sceneController.setHemisphereLightIntensity(next.hemisphereIntensity);
+    sceneController.setRimLightIntensity(next.rimLightIntensity);
+    sceneController.setEnvironmentIntensity(next.environmentIntensity);
+    sceneController.setEnvironmentRotation(next.environmentRotation);
+  };
+
   const visibleTemplates = TEMPLATE_CATALOG.filter((t) => t.category === activeCategory);
   const selectedDims = selectedId ? sceneController.getSelectedDimensions() : null;
   const currentUvMode = selected?.uvMode ?? 'tile';
@@ -707,11 +726,55 @@ export function App() {
         {tab === 'lighting' && (
           <div className="rail">
             {LIGHTING_PRESETS.map((p) => (
-              <button key={p.id} className="chip" onClick={() => { sceneController.applyLightingPreset(p.id); updateGrade({ exposure: p.exposure }); notify(`إضاءة: ${p.label}`); }}>
+              <button key={p.id} className="chip" onClick={() => {
+                sceneController.applyLightingPreset(p.id);
+                updateGrade({ exposure: p.exposure });
+                updateLightingControls({
+                  keyLightIntensity: p.keyIntensity,
+                  hemisphereIntensity: p.hemiIntensity,
+                  rimLightIntensity: p.rimIntensity,
+                });
+                notify(`إضاءة: ${p.label}`);
+              }}>
                 {p.label}
               </button>
             ))}
             <button className="chip" onClick={() => hdrInputRef.current?.click()}>HDR</button>
+            <label className="slider-wrap">
+              <span>الضوء الرئيسي</span>
+              <input
+                type="range" min="0" max="4" step="0.05" value={lightControls.keyLightIntensity}
+                onChange={(e) => updateLightingControls({ keyLightIntensity: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>إضاءة السماء</span>
+              <input
+                type="range" min="0" max="2" step="0.05" value={lightControls.hemisphereIntensity}
+                onChange={(e) => updateLightingControls({ hemisphereIntensity: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>ضوء الحافة</span>
+              <input
+                type="range" min="0" max="2" step="0.05" value={lightControls.rimLightIntensity}
+                onChange={(e) => updateLightingControls({ rimLightIntensity: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>قوة بيئة HDR</span>
+              <input
+                type="range" min="0" max="3" step="0.05" value={lightControls.environmentIntensity}
+                onChange={(e) => updateLightingControls({ environmentIntensity: parseFloat(e.target.value) })}
+              />
+            </label>
+            <label className="slider-wrap">
+              <span>دوران HDR</span>
+              <input
+                type="range" min="-180" max="180" step="5" value={lightControls.environmentRotation}
+                onChange={(e) => updateLightingControls({ environmentRotation: parseFloat(e.target.value) })}
+              />
+            </label>
             <span className="sep" />
             {(Object.keys(COLOR_GRADE_PRESETS) as ColorGradeId[]).map((gid) => (
               <button key={gid} className="chip" onClick={() => applyGradePreset(gid)}>

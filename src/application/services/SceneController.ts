@@ -55,6 +55,13 @@ export class SceneController {
   private lightingPreset: LightingPresetId = 'studio';
   private exposure = 1.0;
   private colorGrade: ColorGradeSettings = { ...COLOR_GRADE_PRESETS.natural.settings };
+  private lightingControls = {
+    keyLightIntensity: LIGHTING_PRESETS[0].keyIntensity,
+    hemisphereIntensity: LIGHTING_PRESETS[0].hemiIntensity,
+    rimLightIntensity: LIGHTING_PRESETS[0].rimIntensity,
+    environmentIntensity: 1,
+    environmentRotation: 0,
+  };
 
   attachEngine(engine: StudioEngine | null): void {
     this.engine = engine;
@@ -73,6 +80,7 @@ export class SceneController {
       const preset = LIGHTING_PRESETS.find((p) => p.id === this.lightingPreset) ?? LIGHTING_PRESETS[0];
       engine.applyLightingPreset(preset);
       engine.setColorGrade(this.colorGrade);
+      this.syncLightingControls();
     }
   }
 
@@ -484,8 +492,49 @@ export class SceneController {
     this.lightingPreset = id;
     this.exposure = preset.exposure;
     this.colorGrade = normalizeColorGradeSettings({ ...this.colorGrade, exposure: preset.exposure });
+    this.lightingControls = {
+      ...this.lightingControls,
+      keyLightIntensity: preset.keyIntensity,
+      hemisphereIntensity: preset.hemiIntensity,
+      rimLightIntensity: preset.rimIntensity,
+    };
     this.engine?.applyLightingPreset(preset);
     this.engine?.setColorGrade(this.colorGrade);
+    this.syncLightingControls();
+  }
+
+  private syncLightingControls(): void {
+    if (!this.engine) return;
+    this.engine.setKeyLightIntensity(this.lightingControls.keyLightIntensity);
+    this.engine.setHemisphereLightIntensity(this.lightingControls.hemisphereIntensity);
+    this.engine.setRimLightIntensity(this.lightingControls.rimLightIntensity);
+    this.engine.setEnvironmentIntensity(this.lightingControls.environmentIntensity);
+    this.engine.setEnvironmentRotation(this.lightingControls.environmentRotation);
+  }
+
+  setKeyLightIntensity(value: number): void {
+    this.lightingControls.keyLightIntensity = value;
+    this.engine?.setKeyLightIntensity(value);
+  }
+
+  setHemisphereLightIntensity(value: number): void {
+    this.lightingControls.hemisphereIntensity = value;
+    this.engine?.setHemisphereLightIntensity(value);
+  }
+
+  setRimLightIntensity(value: number): void {
+    this.lightingControls.rimLightIntensity = value;
+    this.engine?.setRimLightIntensity(value);
+  }
+
+  setEnvironmentIntensity(value: number): void {
+    this.lightingControls.environmentIntensity = value;
+    this.engine?.setEnvironmentIntensity(value);
+  }
+
+  setEnvironmentRotation(degrees: number): void {
+    this.lightingControls.environmentRotation = degrees;
+    this.engine?.setEnvironmentRotation(degrees);
   }
 
   setExposure(val: number): void {

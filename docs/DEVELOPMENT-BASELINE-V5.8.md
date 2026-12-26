@@ -64,8 +64,7 @@ The v5.8 release workflow #8 completed successfully. The recorded run reports 9 
 
 ## E2 implementation note — renderer-owned color grading
 
-The first E2 slice replaces viewport-wide CSS filtering with a Three.js post-processing chain:
-`RenderPass → ColorGradePass → OutputPass`. Exposure remains in the renderer's tone-mapping stage; brightness, contrast, saturation, hue rotation, sepia, temperature, and tint are applied by a dedicated shader before final output conversion. The intermediate target prefers HalfFloat when `EXT_color_buffer_float` is available and falls back to UnsignedByte otherwise. Existing color-grade preset IDs and lighting presets are retained. The color-grade settings are normalized before use, and the floating-point path must still be validated on representative Android GPUs.
+The E2 color pipeline replaces viewport-wide CSS filtering with a Three.js post-processing chain: `RenderPass → ColorGradePass → OutputPass`. Exposure remains in the renderer's ACES tone-mapping stage; brightness, contrast, saturation, hue rotation, and sepia are applied in the dedicated shader. Temperature/tint use a Bradford chromatic-adaptation matrix computed in linear sRGB from an approximate correlated color temperature and tint offset. The intermediate target prefers HalfFloat when `EXT_color_buffer_float` is available and falls back to UnsignedByte otherwise. Existing color-grade preset IDs are retained. The renderer now exposes key, hemisphere, rim, environment intensity, and environment rotation controls; HDR intensity and rotation affect `Scene.environment`, not the scene background. Android GPU, HDR range, and memory characteristics still require device validation.
 
 ## Required quality gates
 
