@@ -8,6 +8,24 @@ interface InMemoryAsset {
   blob: Blob;
 }
 
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof FileReader === 'undefined') {
+    throw new Error('هذه البيئة لا تدعم قراءة ملفات المشروع الثنائية.');
+  }
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(new Uint8Array(reader.result));
+      else reject(new Error('تعذرت قراءة بيانات الملف الثنائي.'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('فشلت قراءة ملف المشروع.'));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
 /**
  * Holds the original binary files for the current project without eagerly
  * duplicating their bytes. Binary copies are materialized only at save/export.
@@ -83,7 +101,7 @@ export class ProjectAssetStore {
         filename: asset.filename,
         mimeType: asset.mimeType,
         sizeBytes: asset.blob.size,
-        data: new Uint8Array(await asset.blob.arrayBuffer()),
+        data: await readBlobBytes(asset.blob),
       });
     }
     return result;
