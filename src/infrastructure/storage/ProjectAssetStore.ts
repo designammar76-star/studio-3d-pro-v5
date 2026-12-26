@@ -58,6 +58,24 @@ export class ProjectAssetStore {
     return new File([asset.blob], asset.filename, { type: asset.mimeType });
   }
 
+  replaceBlob(id: string, blob: Blob, filename?: string, mimeType = blob.type): void {
+    const existing = this.assets.get(id);
+    if (!existing) {
+      throw new Error(`لا يوجد أصل بالمعرّف ${id} لاستبداله.`);
+    }
+
+    const safeName = (filename ?? existing.filename)
+      .replace(/[\\/\\0]/g, '_')
+      .slice(0, 160) || existing.filename;
+
+    this.assets.set(id, {
+      ...existing,
+      filename: safeName,
+      mimeType: mimeType || existing.mimeType,
+      blob,
+    });
+  }
+
   has(id: string): boolean {
     return this.assets.has(id);
   }
