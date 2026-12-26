@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { normalizePBRMaterialOverrides } from '../../src/domain/materials/PBRMaterial';
-import { applyPBRMaterialOverrides, applyPBROverridesToObject, hasPhysicalPBRMaterials, summarizePBRMaterialSettings } from '../../src/engine/materials/PBRMaterialApplicator';
+import { applyPBRMaterialOverrides, applyPBROverridesToObject, cloneMaterialForProjectSnapshot, hasPhysicalPBRMaterials, summarizePBRMaterialSettings } from '../../src/engine/materials/PBRMaterialApplicator';
 
 describe('normalizePBRMaterialOverrides', () => {
   it('keeps missing properties absent so imported material values are preserved', () => {
